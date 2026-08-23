@@ -35,6 +35,7 @@ words:
   - Fwith
   - GGML
   - gguf
+  - glslang
   - glslc
   - headerless
   - healthcheck
@@ -52,6 +53,7 @@ words:
   - maximedrn
   - libgcc
   - libgomp
+  - libspirv
   - libstdc
   - libvulkan
   - middie
@@ -70,6 +72,7 @@ words:
   - safetensors
   - SDCPP
   - sigmas
+  - spirv
   - subresource
   - synchronisation
   - tmpfs

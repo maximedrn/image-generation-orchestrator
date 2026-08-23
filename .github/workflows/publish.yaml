@@ -86,7 +86,7 @@ jobs:
               SD_CMAKE_FLAGS=-DSD_HIPBLAS=ON
           - backend: vulkan
             build-args: |
-              BUILD_PACKAGES=glslc libvulkan-dev
+              BUILD_PACKAGES=glslc glslang-tools libspirv-tools-dev libvulkan-dev spirv-headers spirv-tools
               RUNTIME_PACKAGES=libgomp1 libvulkan1 mesa-vulkan-drivers
               SD_CMAKE_FLAGS=-DSD_VULKAN=ON
     steps:

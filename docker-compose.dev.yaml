@@ -135,7 +135,10 @@ services:
     build:
       <<: *engine-build
       args:
-        BUILD_PACKAGES: glslc libvulkan-dev
+        # The shader generator resolves SPIRV-Headers and SPIRV-Tools through
+        # CMake config packages, which neither glslc nor libvulkan-dev ships.
+        # Only the build stage installs these, so the runtime image is unchanged.
+        BUILD_PACKAGES: glslc glslang-tools libspirv-tools-dev libvulkan-dev spirv-headers spirv-tools
         RUNTIME_PACKAGES: libgomp1 libvulkan1 mesa-vulkan-drivers
         SD_CMAKE_FLAGS: -DSD_VULKAN=ON
     devices:
