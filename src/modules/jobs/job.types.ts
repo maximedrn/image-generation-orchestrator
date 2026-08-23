@@ -1,24 +1,115 @@
-import type { JobStatus, OutputFormat } from "@app/modules/jobs/job.constants";
+import type {
+  JobMode,
+  JobStatus,
+  OutputFormat,
+} from "@app/modules/jobs/job.constants";
 
 /** Persistent state machine status for one generation job. */
 type JobStatusValue = (typeof JobStatus)[keyof typeof JobStatus];
 
+/** Conditioning mode a request asks for. */
+type JobModeValue = (typeof JobMode)[keyof typeof JobMode];
+
 /** Output image format supported by the public contract. */
 type OutputFormatValue = (typeof OutputFormat)[keyof typeof OutputFormat];
 
-/** Public image-generation request accepted by the platform. */
-interface JobCreateRequest {
+/** Reference to one image previously uploaded to the platform. */
+interface JobImageReference {
+  readonly imageId: string;
+}
+
+/** One LoRA the caller selects by its catalog name. */
+interface JobLoraSelection {
+  readonly name: string;
+  readonly weight: number;
+}
+
+/** Classifier-free guidance scales beyond the primary prompt scale. */
+interface JobGuidance {
+  readonly distilled?: number;
+  readonly image?: number;
+}
+
+/** Spatial conditioning applied through a ControlNet the engine has loaded. */
+interface JobControlNet {
+  readonly image: JobImageReference;
+  readonly strength?: number;
+}
+
+/** Style conditioning applied through an IP-Adapter the engine has loaded. */
+interface JobIpAdapter {
+  readonly image: JobImageReference;
+  readonly strength?: number;
+}
+
+/** Second sampling pass run at a larger resolution. */
+interface JobHires {
+  readonly denoisingStrength?: number;
+  readonly scale?: number;
+  readonly steps?: number;
+  readonly upscaler?: string;
+}
+
+/**
+ * Everything a request may carry whatever its mode.
+ *
+ * Nothing here discriminates: each field is an optional modifier, so a caller
+ * combines ControlNet, LoRAs and hires with any conditioning mode.
+ */
+interface JobCommonRequest {
   readonly cfgScale: number;
+  readonly clipSkip?: number;
+  readonly controlNet?: JobControlNet;
   readonly count: number;
+  readonly eta?: number;
+  readonly guidance?: JobGuidance;
   readonly height: number;
+  readonly hires?: JobHires;
+  readonly ipAdapter?: JobIpAdapter;
+  readonly loras?: readonly JobLoraSelection[];
   readonly model: string;
   readonly negativePrompt?: string;
   readonly outputFormat?: OutputFormatValue;
   readonly prompt: string;
+  readonly referenceImages?: readonly JobImageReference[];
+  readonly sampler?: string;
+  readonly scheduler?: string;
   readonly seed?: number;
   readonly steps: number;
   readonly width: number;
 }
+
+/**
+ * Generation conditioned on the prompt alone.
+ *
+ * `mode` is optional here and nowhere else: it makes every request body written
+ * against the previous contract, and every request already persisted in the
+ * queue, decode unchanged as this member.
+ */
+interface TextToImageRequest extends JobCommonRequest {
+  readonly mode?: typeof JobMode.textToImage;
+}
+
+/** Generation conditioned on an existing image. */
+interface ImageToImageRequest extends JobCommonRequest {
+  readonly image: JobImageReference;
+  readonly mode: typeof JobMode.imageToImage;
+  readonly strength?: number;
+}
+
+/** Generation that repaints only the masked region of an existing image. */
+interface InpaintRequest extends JobCommonRequest {
+  readonly image: JobImageReference;
+  readonly mask: JobImageReference;
+  readonly mode: typeof JobMode.inpaint;
+  readonly strength?: number;
+}
+
+/** Public image-generation request accepted by the platform. */
+type JobCreateRequest =
+  | ImageToImageRequest
+  | InpaintRequest
+  | TextToImageRequest;
 
 /** Sampling progress of a running job, as the engine reports it. */
 interface JobProgress {
@@ -101,8 +192,18 @@ interface JobTransition {
 }
 
 export type {
+  ImageToImageRequest,
+  InpaintRequest,
   Job,
+  JobCommonRequest,
+  JobControlNet,
   JobCreateRequest,
+  JobGuidance,
+  JobHires,
+  JobImageReference,
+  JobIpAdapter,
+  JobLoraSelection,
+  JobModeValue,
   JobProgress,
   JobResponse,
   JobResponseError,
@@ -112,4 +213,5 @@ export type {
   JobTransitionChanges,
   OutputFormatValue,
   QueuedJobHead,
+  TextToImageRequest,
 };

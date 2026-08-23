@@ -5,8 +5,6 @@ import type {
   DatabaseError,
   JobNotFoundError,
 } from "@app/core/errors/error.types";
-import { createRateLimiter } from "@app/core/security/rate-limit.service";
-import type { RateLimiterShape } from "@app/core/security/security.interface";
 import type { DatabaseServiceShape } from "@app/infrastructure/database/database.types";
 import { createJobRepository } from "@app/infrastructure/database/repository/job-repository.service";
 import {
@@ -19,7 +17,7 @@ import type {
   JobServiceError,
   JobServiceShape,
 } from "@app/modules/jobs/job.interface";
-import { createJobService, getJobResult } from "@app/modules/jobs/job.service";
+import { getJobResult } from "@app/modules/jobs/job.service";
 import type {
   Job,
   JobCreateRequest,
@@ -27,38 +25,41 @@ import type {
   JobResult,
 } from "@app/modules/jobs/job.types";
 import {
+  createJobServiceFixture,
+  type JobServiceFixture,
+} from "@test/fixtures/job-service.fixture";
+import {
   createJobFixture,
   createPlatformConfigFixture,
   createTestDatabase,
   JobRequestFixture,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
-import { TestCaller, TestInstant } from "@test/fixtures/test.constants";
+import {
+  TestCaller,
+  TestInstant,
+  TestTempRoot,
+} from "@test/fixtures/test.constants";
 import { Effect, Either } from "effect";
 
 /** Databases created by job-service integration tests. */
 const JobServiceDatabases: DatabaseServiceShape[] = [];
 
 /**
- * Creates a complete job service backed by an in-memory durable repository.
+ * Creates a tracked job service backed by an in-memory durable repository.
  *
  * @param {PlatformConfig} config - Test platform configuration.
  * @returns {Effect.Effect<JobServiceShape>} Ready job application service.
  */
-const createJobServiceFixture = (
+const openJobService = (
   config: PlatformConfig,
 ): Effect.Effect<JobServiceShape> =>
-  Effect.gen(function* createJobServiceFixtureEffect() {
-    const database: DatabaseServiceShape = createTestDatabase();
-    JobServiceDatabases.push(database);
-    const repository: JobRepositoryShape = createJobRepository(
-      database.database,
-    );
-    const limiter: RateLimiterShape = yield* createRateLimiter(
-      config.rateLimit,
-    );
-    return createJobService(config, repository, limiter);
-  });
+  createJobServiceFixture(config).pipe(
+    Effect.map((fixture: JobServiceFixture): JobServiceShape => {
+      JobServiceDatabases.push(fixture.database);
+      return fixture.service;
+    }),
+  );
 
 /**
  * Submits the canonical valid fixture through one application service.
@@ -93,10 +94,10 @@ afterEach((): void => {
 describe("job service admission", (): void => {
   test("accepts a fully valid request into the durable queue", async (): Promise<void> => {
     const config: PlatformConfig = createPlatformConfigFixture(
-      "/tmp/job-service-valid",
+      `${TestTempRoot}/job-service-valid`,
     );
     const response: JobResponse = await Effect.runPromise(
-      createJobServiceFixture(config).pipe(Effect.flatMap(submitValidFixture)),
+      openJobService(config).pipe(Effect.flatMap(submitValidFixture)),
     );
     expect(response.status).toBe(JobStatus.queued);
     expect(response.request.model).toBe(TestIdentifier.model);
@@ -122,7 +123,7 @@ describe("job service admission", (): void => {
       index: 0,
       jobId: queued.id,
       mimeType: OutputMimeType[OutputFormat.png],
-      path: "/tmp/partial-result.png",
+      path: `${TestTempRoot}/partial-result.png`,
       sha256: "test-sha256",
       sizeBytes: 5,
     };
@@ -152,7 +153,7 @@ describe("job service admission", (): void => {
   // the config-bound admission guard, which the schema cannot express.
   test("rejects a schema-valid request naming an unregistered model", async (): Promise<void> => {
     const config: PlatformConfig = createPlatformConfigFixture(
-      "/tmp/job-service-invalid",
+      `${TestTempRoot}/job-service-invalid`,
     );
     const unknownModel: JobCreateRequest = {
       ...JobRequestFixture,
@@ -160,7 +161,7 @@ describe("job service admission", (): void => {
     };
     const result: Either.Either<JobResponse, JobServiceError> =
       await Effect.runPromise(
-        createJobServiceFixture(config).pipe(
+        openJobService(config).pipe(
           Effect.flatMap(
             (
               service: JobServiceShape,

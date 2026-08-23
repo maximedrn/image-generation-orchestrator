@@ -31,6 +31,14 @@ import type {
   OutputFormatValue,
 } from "@app/modules/jobs/job.types";
 import {
+  createCapabilitiesFixture,
+  createStubCatalog,
+} from "@test/fixtures/engine.fixture";
+import {
+  createMemoryInputRepository,
+  createMemoryInputStorage,
+} from "@test/fixtures/input.fixture";
+import {
   createJobFixture,
   createPlatformConfigFixture,
   createTestDatabase,
@@ -39,6 +47,7 @@ import {
 import {
   TestImagePayload,
   TestRemoteJobId,
+  TestTempRoot,
 } from "@test/fixtures/test.constants";
 import { Effect, Option } from "effect";
 
@@ -114,7 +123,7 @@ const createScriptedGateway = (
       return Effect.succeed(response);
     },
     capabilities: (): Effect.Effect<EngineCapabilities, EngineGatewayError> =>
-      Effect.succeed({ outputFormats: [], supportsImageGeneration: true }),
+      Effect.succeed(createCapabilitiesFixture()),
     poll: (): Effect.Effect<EngineJob, EngineGatewayError> => {
       const response: EngineJob = nextResponse(calls.poll + calls.cancel);
       calls.poll += 1;
@@ -195,7 +204,7 @@ const createMemoryStorage = (
     if (rejects) {
       return Effect.fail(new StorageError({ message: "disk is full" }));
     }
-    const path: string = `/tmp/${jobId}-${index}.${outputFormat}`;
+    const path: string = `${TestTempRoot}/${jobId}-${index}.${outputFormat}`;
     written.push(path);
     return Effect.succeed({
       index,
@@ -223,7 +232,7 @@ interface HarnessOptions {
  */
 const createWorkerHarness = (options: HarnessOptions): WorkerHarness => {
   const base: PlatformConfig = createPlatformConfigFixture(
-    "/tmp/dispatcher-worker",
+    `${TestTempRoot}/dispatcher-worker`,
   );
   const config: PlatformConfig = {
     ...base,
@@ -244,8 +253,11 @@ const createWorkerHarness = (options: HarnessOptions): WorkerHarness => {
     config,
     database,
     dependencies: {
+      catalog: createStubCatalog(),
       config,
       gateway: createScriptedGateway(options.script, gatewayCalls),
+      inputRepository: createMemoryInputRepository().repository,
+      inputs: createMemoryInputStorage(),
       pool: createRecordingPool(reservation, poolCalls),
       repository,
       storage: createMemoryStorage(written, options.failStorageFromIndex),
@@ -257,6 +269,32 @@ const createWorkerHarness = (options: HarnessOptions): WorkerHarness => {
     reservation,
     written,
   };
+};
+
+/** Harnesses opened by the running test, closed once it settles. */
+const OpenHarnesses: WorkerHarness[] = [];
+
+/**
+ * Opens one tracked harness so its database is always closed afterwards.
+ *
+ * @param {HarnessOptions} options - Scenario-specific behaviour.
+ * @returns {WorkerHarness} Tracked worker harness.
+ */
+const openTrackedHarness = (options: HarnessOptions): WorkerHarness => {
+  const harness: WorkerHarness = createWorkerHarness(options);
+  OpenHarnesses.push(harness);
+  return harness;
+};
+
+/**
+ * Closes every harness the running test opened.
+ *
+ * @returns {void} Nothing, once every database is released.
+ */
+const closeTrackedHarnesses = (): void => {
+  for (const harness of OpenHarnesses.splice(0)) {
+    harness.database.client.close();
+  }
 };
 
 /**
@@ -298,11 +336,13 @@ const readJob = async (harness: WorkerHarness, id: string): Promise<Job> => {
   return current.value;
 };
 
-export type { GatewayScript, WorkerHarness };
+export type { GatewayScript, HarnessOptions, WorkerHarness };
 export {
   claimFixtureJob,
+  closeTrackedHarnesses,
   completedRemoteJob,
   createWorkerHarness,
+  openTrackedHarness,
   RemoteJobId,
   readJob,
 };

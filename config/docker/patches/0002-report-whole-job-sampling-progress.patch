@@ -1,5 +1,5 @@
 From 0cfc84ded9df8cd84f83ce86949332209b531dd2 Mon Sep 17 00:00:00 2001
-From: =?UTF-8?q?Maxime=20Dr=C3=A9an?= <maximedrean@proton.me>
+From: =?UTF-8?q?Maxime=20Dr=C3=A9an?= <me@maximedrn.com>
 Date: Sun, 16 Aug 2026 23:08:17 +0200
 Subject: [PATCH 2/2] feat(server): report whole-job sampling progress on async
  jobs

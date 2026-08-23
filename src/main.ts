@@ -10,6 +10,7 @@ import { ShutdownSignal } from "@app/core/runtime/runtime.constants";
 import { createAppRuntime } from "@app/core/runtime/runtime.factory";
 import type { AppRuntime } from "@app/core/runtime/runtime.types";
 import { ModelDownloader } from "@app/infrastructure/models/model-downloader.service";
+import { registerImageParser } from "@app/modules/images/image.parser";
 import { FetchHttpClient } from "@effect/platform";
 import { BunFileSystem, BunRuntime } from "@effect/platform-bun";
 import { NestFactory } from "@nestjs/core";
@@ -25,8 +26,8 @@ import { Effect, Layer } from "effect";
  * @param {PlatformConfig} config - Fully validated startup configuration.
  * @returns {FastifyAdapter} Configured Fastify HTTP adapter.
  */
-const createHttpAdapter = (config: PlatformConfig): FastifyAdapter =>
-  new FastifyAdapter({
+const createHttpAdapter = (config: PlatformConfig): FastifyAdapter => {
+  const adapter: FastifyAdapter = new FastifyAdapter({
     bodyLimit: config.server.bodyLimitBytes,
     connectionTimeout: HttpServerTimeout.connectionMs,
     keepAliveTimeout: HttpServerTimeout.keepAliveMs,
@@ -42,6 +43,9 @@ const createHttpAdapter = (config: PlatformConfig): FastifyAdapter =>
     // proxy really sits in front, on when one does so buckets stay per-client.
     trustProxy: config.server.trustProxy,
   });
+  registerImageParser(adapter, config);
+  return adapter;
+};
 
 /**
  * Fetches every declared model artefact before any listener is opened.

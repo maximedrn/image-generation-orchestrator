@@ -2,6 +2,7 @@ import type {
   AuthMode,
   EngineBackend,
   EngineProvider,
+  ModelFeature,
 } from "@app/core/config/config.constants";
 
 /** HTTP listener configuration. */
@@ -32,21 +33,32 @@ interface QueueConfig {
 interface LimitsConfig {
   readonly maxBatch: number;
   readonly maxHeight: number;
+  readonly maxImageBytes: number;
   readonly maxInputBytes: number;
+  readonly maxInputPixels: number;
   readonly maxJobCost: number;
+  readonly maxLoras: number;
   readonly maxPixels: number;
+  readonly maxReferenceImages: number;
   readonly maxSteps: number;
   readonly maxWidth: number;
 }
 
-/** One public model alias and its per-model safety bounds. */
+/** One public model alias, its safety bounds and the capabilities it offers. */
 interface ModelConfig {
+  readonly features: readonly ModelFeatureValue[];
   readonly maxHeight: number;
   readonly maxWidth: number;
 }
 
-/** Local result storage configuration. */
+/** Refresh cadence of the cached engine capability catalog. */
+interface CatalogConfig {
+  readonly refreshSeconds: number;
+}
+
+/** Local storage configuration for generated results and uploaded inputs. */
 interface StorageConfig {
+  readonly inputRetentionHours: number;
   readonly root: string;
 }
 
@@ -90,6 +102,7 @@ interface ModelsConfig {
 
 /** Fully decoded, immutable application configuration. */
 interface PlatformConfig {
+  readonly catalog: CatalogConfig;
   readonly engines: readonly EngineConfig[];
   readonly limits: LimitsConfig;
   readonly modelSource: ModelsConfig;
@@ -120,8 +133,12 @@ type EngineBackendValue = (typeof EngineBackend)[keyof typeof EngineBackend];
 /** Engine-provider literal union. */
 type EngineProviderValue = (typeof EngineProvider)[keyof typeof EngineProvider];
 
+/** Declared model capability literal union. */
+type ModelFeatureValue = (typeof ModelFeature)[keyof typeof ModelFeature];
+
 export type {
   AuthModeValue,
+  CatalogConfig,
   CircuitBreakerConfig,
   ConfigOverlay,
   EngineBackendValue,
@@ -130,6 +147,7 @@ export type {
   LimitsConfig,
   ModelConfig,
   ModelDownload,
+  ModelFeatureValue,
   ModelsConfig,
   PlatformConfig,
   QueueConfig,

@@ -13,7 +13,7 @@ import {
   createTestDatabase,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
-import { TestInstant } from "@test/fixtures/test.constants";
+import { TestInstant, TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Option } from "effect";
 
 /** Open in-memory databases requiring test cleanup. */
@@ -105,7 +105,7 @@ describe("SQLite job repository results", (): void => {
         index: 0,
         jobId: job.id,
         mimeType: OutputMimeType[OutputFormat.png],
-        path: "/tmp/result-0.png",
+        path: `${TestTempRoot}/result-0.png`,
         sha256: "sha-0",
         sizeBytes: 10,
       },
@@ -113,7 +113,7 @@ describe("SQLite job repository results", (): void => {
         index: 1,
         jobId: job.id,
         mimeType: OutputMimeType[OutputFormat.png],
-        path: "/tmp/result-1.png",
+        path: `${TestTempRoot}/result-1.png`,
         sha256: "sha-1",
         sizeBytes: 20,
       },

@@ -8,8 +8,28 @@ const DatabaseSettings = {
 
 /** Physical table names. */
 const TableName = {
+  inputs: "inputs",
+  jobInputs: "job_inputs",
   jobs: "jobs",
   results: "results",
+} as const;
+
+/** Physical column names of the uploaded input image registry. */
+const InputColumn = {
+  createdAt: "created_at",
+  height: "height",
+  id: "id",
+  mimeType: "mime_type",
+  path: "path",
+  sha256: "sha256",
+  sizeBytes: "size_bytes",
+  width: "width",
+} as const;
+
+/** Physical column names linking a job to the inputs it references. */
+const JobInputColumn = {
+  imageId: "image_id",
+  jobId: "job_id",
 } as const;
 
 /** Physical column names of the durable job queue. */
@@ -45,6 +65,8 @@ const ResultColumn = {
 
 /** Secondary index names, referenced by the schema and by the migrations. */
 const IndexName = {
+  inputsCreated: "idx_inputs_created",
+  jobInputsImage: "idx_job_inputs_image",
   jobsModelStatus: "idx_jobs_model_status",
   jobsQueue: "idx_jobs_queue",
   jobsRunningLease: "idx_jobs_running_lease",
@@ -111,14 +133,20 @@ const DatabaseMessage = {
   claimQueuedJob: "claiming queued job failed",
   countQueuedJobs: "counting queued jobs failed",
   createStorageDirectory: "cannot create storage directory",
+  deleteExpiredInputs: "deleting expired input images failed",
+  insertInput: "inserting input image failed",
   insertQueuedJob: "inserting queued job failed",
   invalidStoredRequest: "stored job request is invalid JSON",
   invalidStoredStatus: "stored job status is invalid",
+  linkJobInputs: "linking job input images failed",
+  listExpiredInputs: "listing expired input images failed",
+  listJobInputs: "listing job input images failed",
   listResults: "listing result metadata failed",
   listRunningJobs: "listing running jobs failed",
   openDatabase: "cannot open or migrate database",
   peekQueue: "reading queue head failed",
   ping: "database ping failed",
+  readInput: "reading input image failed",
   readJob: "reading job failed",
   readQueueHead: "reading queue head failed",
   readResult: "reading result metadata failed",
@@ -139,7 +167,9 @@ export {
   DecodedJobField,
   ExcludedRow,
   IndexName,
+  InputColumn,
   JobColumn,
+  JobInputColumn,
   OptionalJobField,
   ResultColumn,
   SqlKeyword,

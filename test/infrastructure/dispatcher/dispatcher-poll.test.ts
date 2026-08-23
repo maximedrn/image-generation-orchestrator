@@ -14,6 +14,7 @@ import type {
 } from "@app/infrastructure/engine/engine.interface";
 import type {
   EngineCapabilities,
+  EngineGenerationRequest,
   EngineJob,
   EngineReservation,
   EngineSubmission,
@@ -24,11 +25,15 @@ import type {
   StoredResult,
 } from "@app/infrastructure/storage/storage.interface";
 import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
-import type {
-  Job,
-  JobCreateRequest,
-  JobResult,
-} from "@app/modules/jobs/job.types";
+import type { Job, JobResult } from "@app/modules/jobs/job.types";
+import {
+  createCapabilitiesFixture,
+  createStubCatalog,
+} from "@test/fixtures/engine.fixture";
+import {
+  createMemoryInputRepository,
+  createMemoryInputStorage,
+} from "@test/fixtures/input.fixture";
 import {
   createJobFixture,
   createPlatformConfigFixture,
@@ -36,7 +41,7 @@ import {
   getFirstEngineFixture,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
-import { TestInstant } from "@test/fixtures/test.constants";
+import { TestInstant, TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Option } from "effect";
 
 /** Upstream calls observed by the polling ownership test. */
@@ -75,14 +80,14 @@ const createCountingGateway = (): CountingGatewayFixture => {
       return Effect.succeed(unexpectedJob);
     },
     capabilities: (): Effect.Effect<EngineCapabilities> =>
-      Effect.succeed({ outputFormats: [], supportsImageGeneration: true }),
+      Effect.succeed(createCapabilitiesFixture()),
     poll: (): Effect.Effect<EngineJob> => {
       counters.pollCalls += 1;
       return Effect.succeed(unexpectedJob);
     },
     submit: (
       _engine: EngineConfig,
-      _request: JobCreateRequest,
+      _generation: EngineGenerationRequest,
     ): Effect.Effect<EngineSubmission> => {
       counters.submitCalls += 1;
       return Effect.succeed({ id: "unexpected-remote" });
@@ -163,9 +168,9 @@ describe("dispatcher polling ownership", (): void => {
       renewLease: (): Effect.Effect<boolean> => Effect.succeed(false),
     };
     const config: PlatformConfig = {
-      ...createPlatformConfigFixture("/tmp/dispatcher-poll"),
+      ...createPlatformConfigFixture(`${TestTempRoot}/dispatcher-poll`),
       queue: {
-        ...createPlatformConfigFixture("/tmp/dispatcher-poll").queue,
+        ...createPlatformConfigFixture(`${TestTempRoot}/dispatcher-poll`).queue,
         pollIntervalMs: 1,
       },
     };
@@ -173,8 +178,11 @@ describe("dispatcher polling ownership", (): void => {
     const gatewayFixture: CountingGatewayFixture = createCountingGateway();
     const adapters: PollAdapters = createUnusedAdapters(engine);
     const dependencies: DispatcherWorkerDependencies = {
+      catalog: createStubCatalog(),
       config,
       gateway: gatewayFixture.gateway,
+      inputRepository: createMemoryInputRepository().repository,
+      inputs: createMemoryInputStorage(),
       pool: adapters.pool,
       repository,
       storage: adapters.storage,

@@ -8,11 +8,9 @@ import type {
 } from "@app/core/http/http.types";
 import { HttpEffectService } from "@app/core/http/http-effect.service";
 import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
-import type {
-  EngineGatewayShape,
-  EnginePoolShape,
-} from "@app/infrastructure/engine/engine.interface";
-import { EngineGateway } from "@app/infrastructure/engine/engine.service";
+import type { EngineCatalogShape } from "@app/infrastructure/engine/catalog/engine-catalog.interface";
+import { EngineCatalog } from "@app/infrastructure/engine/catalog/engine-catalog.service";
+import type { EnginePoolShape } from "@app/infrastructure/engine/engine.interface";
 import { EnginePool } from "@app/infrastructure/engine/pool/engine-pool.service";
 import {
   HealthMessage,
@@ -58,12 +56,12 @@ class HealthController {
       Effect.gen(function* readinessEffect() {
         const config: PlatformConfig = yield* ConfigService;
         const repository: JobRepositoryShape = yield* JobRepository;
-        const gateway: EngineGatewayShape = yield* EngineGateway;
+        const catalog: EngineCatalogShape = yield* EngineCatalog;
         const pool: EnginePoolShape = yield* EnginePool;
         yield* repository.ping();
         const enginesAvailable: number = yield* countReadyEngines(
-          config.engines,
-          gateway,
+          config,
+          catalog,
           pool,
         );
         if (enginesAvailable === 0) {

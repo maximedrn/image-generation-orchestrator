@@ -7,7 +7,7 @@ import { ModelDownloadPolicy } from "@app/infrastructure/models/models.constants
 import { FetchHttpClient, HttpClient } from "@effect/platform";
 import { FileSystem } from "@effect/platform/FileSystem";
 import { BunFileSystem } from "@effect/platform-bun";
-import { TestArtefact } from "@test/fixtures/test.constants";
+import { TestArtefact, TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Exit, Layer } from "effect";
 
 /** Payload served by the stub model origin. */
@@ -55,7 +55,7 @@ const runSync = (
 describe("model downloader", (): void => {
   test("streams a declared model into the model directory", async (): Promise<void> => {
     const origin: Bun.Server<undefined> = startOrigin(200, ModelBody);
-    const directory: string = `/tmp/platform-models-${crypto.randomUUID()}`;
+    const directory: string = `${TestTempRoot}/platform-models-${crypto.randomUUID()}`;
     const exit: Exit.Exit<void, ModelDownloadError> = await runSync({
       directory,
       downloads: [
@@ -73,7 +73,7 @@ describe("model downloader", (): void => {
   });
 
   test("skips a model that is already present", async (): Promise<void> => {
-    const directory: string = `/tmp/platform-models-${crypto.randomUUID()}`;
+    const directory: string = `${TestTempRoot}/platform-models-${crypto.randomUUID()}`;
     await Bun.write(`${directory}/model.safetensors`, "existing");
     const origin: Bun.Server<undefined> = startOrigin(
       500,
@@ -97,7 +97,7 @@ describe("model downloader", (): void => {
 
   test("fails and publishes nothing when the origin rejects the request", async (): Promise<void> => {
     const origin: Bun.Server<undefined> = startOrigin(404, "missing");
-    const directory: string = `/tmp/platform-models-${crypto.randomUUID()}`;
+    const directory: string = `${TestTempRoot}/platform-models-${crypto.randomUUID()}`;
     const exit: Exit.Exit<void, ModelDownloadError> = await runSync({
       directory,
       downloads: [
@@ -116,7 +116,7 @@ describe("model downloader", (): void => {
 
   test("rejects a model whose digest does not match the declaration", async (): Promise<void> => {
     const origin: Bun.Server<undefined> = startOrigin(200, ModelBody);
-    const directory: string = `/tmp/platform-models-${crypto.randomUUID()}`;
+    const directory: string = `${TestTempRoot}/platform-models-${crypto.randomUUID()}`;
     const exit: Exit.Exit<void, ModelDownloadError> = await runSync({
       directory,
       downloads: [
@@ -136,7 +136,7 @@ describe("model downloader", (): void => {
 
   test("does nothing when no model is declared", async (): Promise<void> => {
     const exit: Exit.Exit<void, ModelDownloadError> = await runSync({
-      directory: `/tmp/platform-models-${crypto.randomUUID()}`,
+      directory: `${TestTempRoot}/platform-models-${crypto.randomUUID()}`,
       downloads: [],
     });
     expect(Exit.isSuccess(exit)).toBe(true);
@@ -152,7 +152,7 @@ describe("model integrity verification", (): void => {
       .update(body)
       .digest(ContentDigest.encoding);
     const origin: Bun.Server<undefined> = startOrigin(200, body);
-    const directory: string = `/tmp/platform-models-${crypto.randomUUID()}`;
+    const directory: string = `${TestTempRoot}/platform-models-${crypto.randomUUID()}`;
     const exit: Exit.Exit<void, ModelDownloadError> = await runSync({
       directory,
       downloads: [
@@ -175,7 +175,7 @@ describe("model integrity verification", (): void => {
 
   test("leaves nothing behind when the digest cannot be honoured", async (): Promise<void> => {
     const origin: Bun.Server<undefined> = startOrigin(200, ModelBody);
-    const directory: string = `/tmp/platform-models-${crypto.randomUUID()}`;
+    const directory: string = `${TestTempRoot}/platform-models-${crypto.randomUUID()}`;
     const exit: Exit.Exit<void, ModelDownloadError> = await runSync({
       directory,
       downloads: [
@@ -201,7 +201,7 @@ describe("provisioning of a model already on disk", (): void => {
     // The origin would fail any request: a present file must not be fetched,
     // and its content must not be re-hashed either.
     const origin: Bun.Server<undefined> = startOrigin(500, "must not be read");
-    const directory: string = `/tmp/platform-models-${crypto.randomUUID()}`;
+    const directory: string = `${TestTempRoot}/platform-models-${crypto.randomUUID()}`;
     const published: string = `${directory}/${TestArtefact.modelFileName}`;
     await Bun.write(published, "content that does not match the digest");
     const exit: Exit.Exit<void, ModelDownloadError> = await runSync({
@@ -224,7 +224,7 @@ describe("provisioning of a model already on disk", (): void => {
 
   test("accepts a file already on disk when no digest is declared", async (): Promise<void> => {
     const origin: Bun.Server<undefined> = startOrigin(500, "must not be read");
-    const directory: string = `/tmp/platform-models-${crypto.randomUUID()}`;
+    const directory: string = `${TestTempRoot}/platform-models-${crypto.randomUUID()}`;
     const published: string = `${directory}/${TestArtefact.modelFileName}`;
     await Bun.write(published, "whatever-the-operator-put-there");
     const exit: Exit.Exit<void, ModelDownloadError> = await runSync({

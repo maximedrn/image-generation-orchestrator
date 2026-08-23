@@ -1,22 +1,24 @@
 import { describe, expect, test } from "bun:test";
-
+import { EngineFeature } from "@app/infrastructure/engine/engine.constants";
 import type { EngineCapabilities } from "@app/infrastructure/engine/engine.types";
-import { StableDiffusionJobKind } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.constants";
+import {
+  StableDiffusionFeature,
+  StableDiffusionJobKind,
+} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.constants";
 import type {
   StableDiffusionCapabilities,
   StableDiffusionImageGenerationRequest,
 } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.types";
-import {
-  toEngineCapabilities,
-  toStableDiffusionImageGenerationRequest,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.utils";
+import { toEngineCapabilities } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.utils";
+import { toStableDiffusionImageGenerationRequest } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion-request.utils";
 import { OutputFormat } from "@app/modules/jobs/job.constants";
+import { createGenerationFixture } from "@test/fixtures/engine.fixture";
 import { JobRequestFixture } from "@test/fixtures/platform.fixture";
 
 describe("stable-diffusion.cpp request adapter", (): void => {
   test("maps the platform contract to the native async API", (): void => {
     const request: StableDiffusionImageGenerationRequest =
-      toStableDiffusionImageGenerationRequest(JobRequestFixture);
+      toStableDiffusionImageGenerationRequest(createGenerationFixture());
     expect(request.prompt).toBe(JobRequestFixture.prompt);
     expect(request.batch_count).toBe(JobRequestFixture.count);
     expect(request.sample_params.sample_steps).toBe(JobRequestFixture.steps);
@@ -45,5 +47,66 @@ describe("stable-diffusion.cpp request adapter", (): void => {
       OutputFormat.png,
       OutputFormat.webp,
     ]);
+  });
+
+  // The engine names each flag after the request field it unlocks, and one the
+  // platform does not expose is dropped rather than published as selectable.
+  test("translates the native feature flags it recognises", (): void => {
+    const nativeCapabilities: StableDiffusionCapabilities = {
+      features_by_mode: {
+        [StableDiffusionJobKind.imageGeneration]: [
+          StableDiffusionFeature.controlImage,
+          StableDiffusionFeature.initImage,
+          StableDiffusionFeature.maskImage,
+          StableDiffusionFeature.lora,
+          "cancel_generating",
+        ],
+      },
+      output_formats_by_mode: {},
+      supported_modes: [StableDiffusionJobKind.imageGeneration],
+    };
+
+    const capabilities: EngineCapabilities =
+      toEngineCapabilities(nativeCapabilities);
+
+    expect(capabilities.features).toEqual([
+      EngineFeature.controlNet,
+      EngineFeature.imageToImage,
+      EngineFeature.inpaint,
+      EngineFeature.lora,
+    ]);
+  });
+
+  test("publishes the loras and upscalers the engine discovered", (): void => {
+    const nativeCapabilities: StableDiffusionCapabilities = {
+      loras: [{ name: "detail-tweaker", path: "loras/detail.safetensors" }],
+      output_formats_by_mode: {},
+      samplers: ["euler_a"],
+      schedulers: ["karras"],
+      supported_modes: [StableDiffusionJobKind.imageGeneration],
+      upscalers: [{ name: "realesrgan" }],
+    };
+
+    const capabilities: EngineCapabilities =
+      toEngineCapabilities(nativeCapabilities);
+
+    expect(capabilities.loras).toEqual([
+      { name: "detail-tweaker", path: "loras/detail.safetensors" },
+    ]);
+    expect(capabilities.upscalers).toEqual(["realesrgan"]);
+    expect(capabilities.samplers).toEqual(["euler_a"]);
+    expect(capabilities.schedulers).toEqual(["karras"]);
+  });
+
+  // An engine built before these fields existed still has to pass readiness.
+  test("treats every absent capability list as empty", (): void => {
+    const capabilities: EngineCapabilities = toEngineCapabilities({
+      output_formats_by_mode: {},
+      supported_modes: [],
+    });
+    expect(capabilities.supportsImageGeneration).toBe(false);
+    expect(capabilities.features).toEqual([]);
+    expect(capabilities.loras).toEqual([]);
+    expect(capabilities.upscalers).toEqual([]);
   });
 });

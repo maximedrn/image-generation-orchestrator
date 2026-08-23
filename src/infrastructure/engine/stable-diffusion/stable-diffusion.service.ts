@@ -5,6 +5,7 @@ import type {
 } from "@app/infrastructure/engine/engine.interface";
 import type {
   EngineCapabilities,
+  EngineGenerationRequest,
   EngineJob,
   EngineSubmission,
 } from "@app/infrastructure/engine/engine.types";
@@ -28,9 +29,8 @@ import {
 import {
   toEngineCapabilities,
   toEngineJob,
-  toStableDiffusionImageGenerationRequest,
 } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.utils";
-import type { JobCreateRequest } from "@app/modules/jobs/job.types";
+import { toStableDiffusionImageGenerationRequest } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion-request.utils";
 import type { HttpClient } from "@effect/platform";
 import { Effect, Option } from "effect";
 
@@ -124,16 +124,16 @@ const pollStableDiffusionJob = (
  *
  * @param {HttpClient.HttpClient} client - Effect HTTP client.
  * @param {EngineConfig} engine - Target engine.
- * @param {JobCreateRequest} request - Provider-neutral request.
+ * @param {EngineGenerationRequest} generation - Generation with resolved refs.
  * @returns {Effect.Effect<EngineSubmission, EngineGatewayError>} Submission id.
  */
 const submitStableDiffusionJob = (
   client: HttpClient.HttpClient,
   engine: EngineConfig,
-  request: JobCreateRequest,
+  generation: EngineGenerationRequest,
 ): Effect.Effect<EngineSubmission, EngineGatewayError> => {
   const nativeRequest: StableDiffusionImageGenerationRequest =
-    toStableDiffusionImageGenerationRequest(request);
+    toStableDiffusionImageGenerationRequest(generation);
   return requestDecodedStableDiffusion<StableDiffusionJobSubmission>(
     client,
     engine,

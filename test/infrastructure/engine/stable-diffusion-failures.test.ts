@@ -19,7 +19,7 @@ import {
   createPlatformConfigFixture,
   getFirstEngineFixture,
 } from "@test/fixtures/platform.fixture";
-import { TestRemoteJobId } from "@test/fixtures/test.constants";
+import { TestRemoteJobId, TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Either } from "effect";
 
 /**
@@ -43,7 +43,9 @@ const startEngine = (
  * @returns {EngineConfig} Engine configuration under test.
  */
 const engineAt = (url: string): EngineConfig => {
-  const config: PlatformConfig = createPlatformConfigFixture("/tmp/sdcpp");
+  const config: PlatformConfig = createPlatformConfigFixture(
+    `${TestTempRoot}/sdcpp`,
+  );
   return { ...getFirstEngineFixture(config), url };
 };
 

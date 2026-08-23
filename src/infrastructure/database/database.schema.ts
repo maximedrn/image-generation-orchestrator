@@ -1,7 +1,9 @@
 import {
   ColumnMode,
   IndexName,
+  InputColumn,
   JobColumn,
+  JobInputColumn,
   ResultColumn,
   TableName,
 } from "@app/infrastructure/database/database.constants";
@@ -67,11 +69,49 @@ const results = sqliteTable(
   (table) => [primaryKey({ columns: [table.jobId, table.index] })],
 );
 
+/** Registry of every image uploaded as generation input. */
+const inputs = sqliteTable(
+  TableName.inputs,
+  {
+    createdAt: text(InputColumn.createdAt).notNull(),
+    height: integer(InputColumn.height).notNull(),
+    id: text(InputColumn.id).primaryKey(),
+    mimeType: text(InputColumn.mimeType).notNull(),
+    path: text(InputColumn.path).notNull(),
+    sha256: text(InputColumn.sha256).notNull(),
+    sizeBytes: integer(InputColumn.sizeBytes).notNull(),
+    width: integer(InputColumn.width).notNull(),
+  },
+  (table) => [index(IndexName.inputsCreated).on(table.createdAt)],
+);
+
+/**
+ * Images each job references, recorded when the job is admitted.
+ *
+ * Retention reads this to keep an input alive while a job still needs it, and
+ * the dispatcher reads it to know exactly which files to materialise, neither
+ * of which should depend on walking a stored request body.
+ */
+const jobInputs = sqliteTable(
+  TableName.jobInputs,
+  {
+    imageId: text(JobInputColumn.imageId).notNull(),
+    jobId: text(JobInputColumn.jobId).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.jobId, table.imageId] }),
+    index(IndexName.jobInputsImage).on(table.imageId),
+  ],
+);
+
+/** Raw input image row exactly as Drizzle selects it. */
+type InputRow = typeof inputs.$inferSelect;
+
 /** Raw job row exactly as Drizzle selects it. */
 type JobRow = typeof jobs.$inferSelect;
 
 /** Raw result row exactly as Drizzle selects it. */
 type ResultRow = typeof results.$inferSelect;
 
-export type { JobRow, ResultRow };
-export { jobs, results };
+export type { InputRow, JobRow, ResultRow };
+export { inputs, jobInputs, jobs, results };

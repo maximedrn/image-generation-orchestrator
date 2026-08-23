@@ -16,6 +16,7 @@ const DispatcherErrorMessage = {
 /** Operator-facing dispatcher log messages. */
 const DispatcherMessage = {
   incompleteRecoveryFailed: "incomplete job recovery failed",
+  inputRemovalFailed: "expired input image could not be removed",
   iterationFailed: "dispatcher iteration failed",
   leaseOwnershipLost: "recovery lease ownership was lost",
   pollingDeferred: "remote polling deferred to lease recovery",
@@ -23,6 +24,8 @@ const DispatcherMessage = {
   recoveryDeferred: "remote job recovery deferred",
   recoveryFailed: "dispatcher recovery failed",
   remoteJobLost: "engine forgot the remote job, applying the retry policy",
+  resolutionFailed: "job input resolution failed",
+  retentionFailed: "input retention pass failed",
   retryPersistenceFailed: "dispatcher retry persistence failed",
   submissionFailed: "engine submission failed",
   unboundCancellationFailed: "unbound remote job cancellation failed",

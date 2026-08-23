@@ -22,9 +22,11 @@ const HttpSegment = {
   docs: "docs",
   engines: "engines",
   health: "health",
+  images: "images",
   jobs: "jobs",
   live: "live",
   metrics: "metrics",
+  models: "models",
   openapi: "openapi.json",
   ready: "ready",
   results: "results",
@@ -36,9 +38,11 @@ const HttpRoute = {
   engineCollection: `${HttpSegment.apiVersion}${HttpPathSeparator}${HttpSegment.engines}`,
   healthLive: `${HttpSegment.health}${HttpPathSeparator}${HttpSegment.live}`,
   healthReady: `${HttpSegment.health}${HttpPathSeparator}${HttpSegment.ready}`,
+  imageCollection: `${HttpSegment.apiVersion}${HttpPathSeparator}${HttpSegment.images}`,
   jobCollection: `${HttpSegment.apiVersion}${HttpPathSeparator}${HttpSegment.jobs}`,
   jobId: `${HttpParameterPrefix}${HttpParameter.jobId}`,
   metrics: `${HttpSegment.apiVersion}${HttpPathSeparator}${HttpSegment.metrics}`,
+  modelCollection: `${HttpSegment.apiVersion}${HttpPathSeparator}${HttpSegment.models}`,
   openapi: `${HttpSegment.apiVersion}${HttpPathSeparator}${HttpSegment.openapi}`,
   result: `${HttpParameterPrefix}${HttpParameter.jobId}${HttpPathSeparator}${HttpSegment.results}${HttpPathSeparator}${HttpParameterPrefix}${HttpParameter.resultIndex}`,
 } as const;
@@ -73,6 +77,7 @@ const HttpErrorMessage = {
   notAnInteger: "must be an integer",
   storageUnavailable: "result storage is unavailable",
   unauthorized: "authentication required",
+  unsupportedMediaType: "image uploads must be PNG, JPEG or WebP",
 } as const;
 
 /** HTTP response header names emitted explicitly by platform adapters. */

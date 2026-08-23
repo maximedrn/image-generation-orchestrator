@@ -1,5 +1,7 @@
+import type { PlatformConfig } from "@app/core/config/config.types";
 import type {
   DatabaseError,
+  EngineUnavailableError,
   InvalidRequestError,
   JobNotCancellableError,
   JobNotFoundError,
@@ -7,6 +9,8 @@ import type {
   QueueFullError,
   RateLimitedError,
 } from "@app/core/errors/error.types";
+import type { RateLimiterShape } from "@app/core/security/security.interface";
+import type { InputRepositoryShape } from "@app/modules/images/image.interface";
 import type {
   Job,
   JobCreateRequest,
@@ -16,17 +20,28 @@ import type {
   JobTransition,
   QueuedJobHead,
 } from "@app/modules/jobs/job.types";
+import type { ModelServiceShape } from "@app/modules/models/model.interface";
 import type { Effect, Option } from "effect";
 
 /** Errors exposed by job application use cases. */
 type JobServiceError =
   | DatabaseError
+  | EngineUnavailableError
   | InvalidRequestError
   | JobNotCancellableError
   | JobNotFoundError
   | LimitExceededError
   | QueueFullError
   | RateLimitedError;
+
+/** Everything the job use cases need, resolved once when the service is built. */
+interface JobServiceDependencies {
+  readonly config: PlatformConfig;
+  readonly inputs: InputRepositoryShape;
+  readonly models: ModelServiceShape;
+  readonly rateLimiter: RateLimiterShape;
+  readonly repository: JobRepositoryShape;
+}
 
 /** Application port consumed by the NestJS HTTP adapter. */
 interface JobServiceShape {
@@ -114,4 +129,9 @@ interface JobRepositoryShape {
   ) => Effect.Effect<Option.Option<Job>, DatabaseError>;
 }
 
-export type { JobRepositoryShape, JobServiceError, JobServiceShape };
+export type {
+  JobRepositoryShape,
+  JobServiceDependencies,
+  JobServiceError,
+  JobServiceShape,
+};

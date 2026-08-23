@@ -8,7 +8,7 @@ import {
 import type { PlatformConfig } from "@app/core/config/config.types";
 import type { ConfigError } from "@app/core/errors/error.types";
 import { BunFileSystem } from "@effect/platform-bun";
-import { TestCaller } from "@test/fixtures/test.constants";
+import { TestCaller, TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Either, Layer } from "effect";
 
 /** Environment variable names driven by these tests. */
@@ -18,7 +18,13 @@ const EnvironmentName = {
   modelUrl: "MODEL__DEMO",
 } as const;
 
-/** Minimal but complete YAML document accepted by the platform schema. */
+/**
+ * Minimal but complete YAML document accepted by the platform schema.
+ *
+ * Numbers are written without the `1_000` separators TypeScript allows: YAML
+ * has no such syntax and decodes them as strings, which the schema then
+ * rejects for the wrong reason.
+ */
 const ValidConfigDocument: string = `
 server:
   host: "127.0.0.1"
@@ -27,7 +33,8 @@ server:
 security:
   auth: "bearer"
 storage:
-  root: "/tmp/platform-wiring"
+  inputRetentionHours: 24
+  root: "${TestTempRoot}/platform-wiring"
 queue:
   leaseSeconds: 120
   maxAttempts: 3
@@ -39,12 +46,18 @@ rateLimit:
   maxRequests: 10
   maxTrackedClients: 100
   windowSeconds: 60
+catalog:
+  refreshSeconds: 30
 limits:
   maxBatch: 4
   maxHeight: 2048
+  maxImageBytes: 16777216
   maxInputBytes: 65536
+  maxInputPixels: 4194304
   maxJobCost: 134217728
+  maxLoras: 8
   maxPixels: 4194304
+  maxReferenceImages: 4
   maxSteps: 80
   maxWidth: 2048
 models:
@@ -91,7 +104,7 @@ afterEach(async (): Promise<void> => {
 
 describe("live configuration layer", (): void => {
   test("loads the document named by the environment", async (): Promise<void> => {
-    const path: string = `/tmp/platform-wiring-${crypto.randomUUID()}.yaml`;
+    const path: string = `${TestTempRoot}/platform-wiring-${crypto.randomUUID()}.yaml`;
     await Bun.write(path, ValidConfigDocument);
     TemporaryPaths.push(path);
     const previousPath: string | undefined =
@@ -119,7 +132,7 @@ describe("live configuration layer", (): void => {
   });
 
   test("attaches a declared digest to the matching model download", async (): Promise<void> => {
-    const path: string = `/tmp/platform-wiring-${crypto.randomUUID()}.yaml`;
+    const path: string = `${TestTempRoot}/platform-wiring-${crypto.randomUUID()}.yaml`;
     await Bun.write(path, ValidConfigDocument);
     TemporaryPaths.push(path);
     const loaded: Either.Either<PlatformConfig, ConfigError> =

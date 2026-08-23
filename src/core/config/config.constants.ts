@@ -1,3 +1,5 @@
+import { CapabilityWord } from "@app/core/capability/capability.constants";
+
 /** Environment variables read directly by the configuration loader. */
 const ConfigEnvironment = {
   apiKey: "PLATFORM_API_KEY",
@@ -25,6 +27,8 @@ const ConfigInvariants = {
 const ConfigSchemaLimits = {
   bodyBytesMax: 64 * 1024 * 1024,
   bodyBytesMin: 1024,
+  catalogRefreshSecondsMax: 3600,
+  catalogRefreshSecondsMin: 1,
   circuitBreakerFailuresMax: 100,
   circuitBreakerFailuresMin: 1,
   cooldownSecondsMax: 3600,
@@ -43,6 +47,8 @@ const ConfigSchemaLimits = {
   rateLimitMin: 1,
   recoveryIntervalSecondsMax: 3600,
   recoveryIntervalSecondsMin: 1,
+  retentionHoursMax: 8760,
+  retentionHoursMin: 1,
   retryAttemptsMax: 100,
   retryAttemptsMin: 1,
   timeoutSecondsMax: 3600,
@@ -69,6 +75,24 @@ const EngineBackend = {
   metal: "metal",
   rocm: "rocm",
   vulkan: "vulkan",
+} as const;
+
+/**
+ * Optional generation capabilities an operator declares on a model alias.
+ *
+ * Text-to-image is not listed: every alias can do it, so declaring it would
+ * only create a way to configure an engine that generates nothing. Each of
+ * these, in contrast, depends on weights the engine loaded at launch, and the
+ * platform can only know about them because the deployment says so.
+ */
+const ModelFeature = {
+  controlNet: CapabilityWord.controlNet,
+  hires: CapabilityWord.hires,
+  imageToImage: CapabilityWord.imageToImage,
+  inpaint: CapabilityWord.inpaint,
+  ipAdapter: CapabilityWord.ipAdapter,
+  lora: CapabilityWord.lora,
+  referenceImages: CapabilityWord.referenceImages,
 } as const;
 
 /** Authentication modes supported by the HTTP adapter. */
@@ -114,4 +138,5 @@ export {
   EngineUrlProtocol,
   EnvironmentSyntax,
   ModelEnvironmentPrefix,
+  ModelFeature,
 };

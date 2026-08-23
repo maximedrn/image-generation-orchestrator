@@ -1,3 +1,4 @@
+import { CapabilityWord } from "@app/core/capability/capability.constants";
 import { LifecycleState } from "@app/core/lifecycle/lifecycle.constants";
 
 /** Scheduler-visible engine health states. */
@@ -5,6 +6,17 @@ const EngineHealth = {
   degraded: "degraded",
   healthy: "healthy",
   offline: "offline",
+} as const;
+
+/** Provider-neutral capabilities an engine reports about its loaded weights. */
+const EngineFeature = {
+  controlNet: CapabilityWord.controlNet,
+  hires: CapabilityWord.hires,
+  imageToImage: CapabilityWord.imageToImage,
+  inpaint: CapabilityWord.inpaint,
+  ipAdapter: CapabilityWord.ipAdapter,
+  lora: CapabilityWord.lora,
+  referenceImages: CapabilityWord.referenceImages,
 } as const;
 
 /** Provider-neutral asynchronous engine job states. */
@@ -24,7 +36,16 @@ const EngineNumeric = {
 
 /** Operator-facing engine routing messages. */
 const EngineMessage = {
+  featureMismatch:
+    "engine does not report every capability its models declare, so requests " +
+    "using the missing ones will be rejected by the engine",
   noAdapter: "no engine adapter registered for provider",
 } as const;
 
-export { EngineHealth, EngineJobStatus, EngineMessage, EngineNumeric };
+export {
+  EngineFeature,
+  EngineHealth,
+  EngineJobStatus,
+  EngineMessage,
+  EngineNumeric,
+};

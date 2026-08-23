@@ -1,5 +1,5 @@
 From 7cb724a944f1dfc95425a95051a019c3135c39ea Mon Sep 17 00:00:00 2001
-From: =?UTF-8?q?Maxime=20Dr=C3=A9an?= <maximedrean@proton.me>
+From: =?UTF-8?q?Maxime=20Dr=C3=A9an?= <me@maximedrn.com>
 Date: Sun, 16 Aug 2026 23:08:17 +0200
 Subject: [PATCH 1/2] fix: report only sampling steps through sd_progress_cb
 

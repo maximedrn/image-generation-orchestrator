@@ -3,9 +3,11 @@ import {
   AuthMode,
   EngineBackend,
   EngineProvider,
+  ModelFeature,
 } from "@app/core/config/config.constants";
 import type {
   EngineConfig,
+  ModelFeatureValue,
   PlatformConfig,
 } from "@app/core/config/config.types";
 import { DatabaseSettings } from "@app/infrastructure/database/database.constants";
@@ -14,9 +16,14 @@ import type {
   DatabaseServiceShape,
   PlatformDatabase,
 } from "@app/infrastructure/database/database.types";
-import { JobStatus, OutputFormat } from "@app/modules/jobs/job.constants";
+import type { InputImage } from "@app/modules/images/image.types";
+import {
+  JobStatus,
+  OutputFormat,
+  OutputMimeType,
+} from "@app/modules/jobs/job.constants";
 import type { Job, JobCreateRequest } from "@app/modules/jobs/job.types";
-import { TestInstant } from "@test/fixtures/test.constants";
+import { TestInstant, TestTempRoot } from "@test/fixtures/test.constants";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { Option } from "effect";
@@ -24,9 +31,23 @@ import { Option } from "effect";
 /** Canonical identifiers shared by every deterministic test. */
 const TestIdentifier = {
   engine: "engine-a",
+  image: "img_00000000-0000-4000-8000-000000000001",
+  lora: "detail-tweaker",
+  mask: "img_00000000-0000-4000-8000-000000000002",
   model: "default",
   remoteJob: "remote-existing",
 } as const;
+
+/** Every capability the fixture model declares, so a suite can use any of them. */
+const TestModelFeatures: readonly ModelFeatureValue[] = [
+  ModelFeature.controlNet,
+  ModelFeature.hires,
+  ModelFeature.imageToImage,
+  ModelFeature.inpaint,
+  ModelFeature.ipAdapter,
+  ModelFeature.lora,
+  ModelFeature.referenceImages,
+];
 
 /** Stable request fixture reused across unit and integration tests. */
 const JobRequestFixture: JobCreateRequest = {
@@ -42,12 +63,30 @@ const JobRequestFixture: JobCreateRequest = {
 };
 
 /**
+ * Creates one deterministic uploaded-image fixture.
+ *
+ * @param {string} id - Upload identifier.
+ * @returns {InputImage} Registered upload with square dimensions.
+ */
+const createInputImageFixture = (id: string): InputImage => ({
+  createdAt: TestInstant.created,
+  height: 512,
+  id,
+  mimeType: OutputMimeType.png,
+  path: `${TestTempRoot}/${id}.png`,
+  sha256: "sha",
+  sizeBytes: 8,
+  width: 512,
+});
+
+/**
  * Creates a complete valid configuration with an overridable storage root.
  *
  * @param {string} storageRoot - Test storage path.
  * @returns {PlatformConfig} Complete immutable configuration fixture.
  */
 const createPlatformConfigFixture = (storageRoot: string): PlatformConfig => ({
+  catalog: { refreshSeconds: 3600 },
   engines: [
     {
       backend: EngineBackend.cpu,
@@ -63,14 +102,24 @@ const createPlatformConfigFixture = (storageRoot: string): PlatformConfig => ({
   limits: {
     maxBatch: 4,
     maxHeight: 2048,
+    maxImageBytes: 16_777_216,
     maxInputBytes: 65_536,
+    maxInputPixels: 4_194_304,
     maxJobCost: 134_217_728,
+    maxLoras: 8,
     maxPixels: 4_194_304,
+    maxReferenceImages: 4,
     maxSteps: 80,
     maxWidth: 2048,
   },
   modelSource: { directory: "./models", downloads: [] },
-  models: { [TestIdentifier.model]: { maxHeight: 2048, maxWidth: 2048 } },
+  models: {
+    [TestIdentifier.model]: {
+      features: TestModelFeatures,
+      maxHeight: 2048,
+      maxWidth: 2048,
+    },
+  },
   queue: {
     leaseSeconds: 120,
     maxAttempts: 3,
@@ -87,7 +136,7 @@ const createPlatformConfigFixture = (storageRoot: string): PlatformConfig => ({
     port: 3000,
     trustProxy: false,
   },
-  storage: { root: storageRoot },
+  storage: { inputRetentionHours: 24, root: storageRoot },
 });
 
 /**
@@ -139,10 +188,12 @@ const createTestDatabase = (): DatabaseServiceShape => {
 };
 
 export {
+  createInputImageFixture,
   createJobFixture,
   createPlatformConfigFixture,
   createTestDatabase,
   getFirstEngineFixture,
   JobRequestFixture,
   TestIdentifier,
+  TestModelFeatures,
 };

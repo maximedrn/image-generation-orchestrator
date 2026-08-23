@@ -1,12 +1,16 @@
-import {
-  JobSchemaLimits,
-  JobStatus,
-  OutputFormat,
-} from "@app/modules/jobs/job.constants";
+import { JobMode, JobStatus } from "@app/modules/jobs/job.constants";
 import type {
+  ImageToImageRequest,
+  InpaintRequest,
   JobCreateRequest,
   JobStatusValue,
+  TextToImageRequest,
 } from "@app/modules/jobs/job.types";
+import {
+  JobImageReferenceSchema,
+  JobStrengthSchema,
+} from "@app/modules/jobs/job-conditioning.schema";
+import { JobCommonFields } from "@app/modules/jobs/job-sampling.schema";
 import { Schema } from "effect";
 
 /** Effect Schema for a persisted job status. */
@@ -18,34 +22,59 @@ const JobStatusSchema: Schema.Schema<JobStatusValue> = Schema.Literal(
   JobStatus.succeeded,
 );
 
-/** Effect Schema for an explicit public generation request. */
+/**
+ * Generation conditioned on the prompt alone.
+ *
+ * `mode` is optional on this member only, which is what keeps the contract
+ * backwards compatible: a body written before modes existed, and every request
+ * already sitting in the durable queue, still decodes as text-to-image.
+ */
+const TextToImageRequestSchema: Schema.Schema<TextToImageRequest> =
+  Schema.Struct({
+    ...JobCommonFields,
+    mode: Schema.optionalWith(Schema.Literal(JobMode.textToImage), {
+      exact: true,
+    }),
+  });
+
+/** Generation conditioned on an existing image. */
+const ImageToImageRequestSchema: Schema.Schema<ImageToImageRequest> =
+  Schema.Struct({
+    ...JobCommonFields,
+    image: JobImageReferenceSchema,
+    mode: Schema.Literal(JobMode.imageToImage),
+    strength: Schema.optionalWith(JobStrengthSchema, { exact: true }),
+  });
+
+/** Generation that repaints only the masked region of an existing image. */
+const InpaintRequestSchema: Schema.Schema<InpaintRequest> = Schema.Struct({
+  ...JobCommonFields,
+  image: JobImageReferenceSchema,
+  mask: JobImageReferenceSchema,
+  mode: Schema.Literal(JobMode.inpaint),
+  strength: Schema.optionalWith(JobStrengthSchema, { exact: true }),
+});
+
+/**
+ * Effect Schema for an explicit public generation request.
+ *
+ * A union rather than one struct with conditional fields: `image` is mandatory
+ * for image-to-image and `mask` for inpainting, and only a union can say so
+ * without the service re-checking what the schema already accepted.
+ */
 const JobCreateRequestSchema: Schema.Schema<
   JobCreateRequest,
   JobCreateRequest
-> = Schema.Struct({
-  cfgScale: Schema.Number.pipe(
-    Schema.between(JobSchemaLimits.cfgScaleMin, JobSchemaLimits.cfgScaleMax),
-  ),
-  count: Schema.Int.pipe(
-    Schema.between(JobSchemaLimits.countMin, JobSchemaLimits.countMax),
-  ),
-  height: Schema.Int.pipe(
-    Schema.between(JobSchemaLimits.dimensionMin, JobSchemaLimits.dimensionMax),
-  ),
-  model: Schema.NonEmptyString,
-  negativePrompt: Schema.optionalWith(Schema.String, { exact: true }),
-  outputFormat: Schema.optionalWith(
-    Schema.Literal(OutputFormat.jpeg, OutputFormat.png, OutputFormat.webp),
-    { exact: true },
-  ),
-  prompt: Schema.NonEmptyString,
-  seed: Schema.optionalWith(Schema.NonNegativeInt, { exact: true }),
-  steps: Schema.Int.pipe(
-    Schema.between(JobSchemaLimits.stepsMin, JobSchemaLimits.stepsMax),
-  ),
-  width: Schema.Int.pipe(
-    Schema.between(JobSchemaLimits.dimensionMin, JobSchemaLimits.dimensionMax),
-  ),
-});
+> = Schema.Union(
+  ImageToImageRequestSchema,
+  InpaintRequestSchema,
+  TextToImageRequestSchema,
+);
 
-export { JobCreateRequestSchema, JobStatusSchema };
+export {
+  ImageToImageRequestSchema,
+  InpaintRequestSchema,
+  JobCreateRequestSchema,
+  JobStatusSchema,
+  TextToImageRequestSchema,
+};

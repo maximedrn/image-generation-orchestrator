@@ -8,12 +8,17 @@ import type {
 import { RateLimiter } from "@app/core/security/rate-limit.service";
 import { SecurityService } from "@app/core/security/security.service";
 import { DatabaseService } from "@app/infrastructure/database/database.service";
+import { InputRepository } from "@app/infrastructure/database/repository/input-repository.service";
 import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
 import { Dispatcher } from "@app/infrastructure/dispatcher/dispatcher.service";
+import { EngineCatalog } from "@app/infrastructure/engine/catalog/engine-catalog.service";
 import { EngineGateway } from "@app/infrastructure/engine/engine.service";
 import { EnginePool } from "@app/infrastructure/engine/pool/engine-pool.service";
+import { InputStorage } from "@app/infrastructure/storage/input-storage.service";
 import { ResultStorage } from "@app/infrastructure/storage/storage.service";
+import { ImageService } from "@app/modules/images/image.service";
 import { JobService } from "@app/modules/jobs/job.service";
+import { ModelService } from "@app/modules/models/model.service";
 import { FetchHttpClient, type HttpClient } from "@effect/platform";
 import type { FileSystem } from "@effect/platform/FileSystem";
 import { BunFileSystem } from "@effect/platform-bun";
@@ -21,8 +26,11 @@ import { Layer, ManagedRuntime } from "effect";
 
 /** Every infrastructure port exposed to application services. */
 type PortContext =
+  | EngineCatalog
   | EngineGateway
   | EnginePool
+  | InputRepository
+  | InputStorage
   | JobRepository
   | RateLimiter
   | ResultStorage
@@ -44,6 +52,29 @@ const createPlatformLayer = (
   );
 
 /**
+ * Builds the persistence ports, honouring the optional test adapters.
+ *
+ * Both repositories share one database connection, so the database layer is
+ * provided once here rather than twice by the caller.
+ *
+ * @param {RuntimeAdapterLayers} adapters - Optional replacement infrastructure.
+ * @returns {Layer.Layer<InputRepository | JobRepository, never, ConfigService | FileSystem>} Repository layer.
+ */
+const createRepositoryLayer = (
+  adapters: RuntimeAdapterLayers,
+): Layer.Layer<
+  InputRepository | JobRepository,
+  never,
+  ConfigService | FileSystem
+> =>
+  Layer.orDie(
+    Layer.mergeAll(
+      adapters.inputRepository ?? InputRepository.Default,
+      adapters.jobRepository ?? JobRepository.Default,
+    ).pipe(Layer.provide(DatabaseService.Default)),
+  );
+
+/**
  * Builds every infrastructure port, honouring the optional test adapters.
  *
  * Each service declares its own dependencies through `Effect.Service`, so this
@@ -58,18 +89,23 @@ const createPortLayer = (
   PortContext,
   never,
   ConfigService | FileSystem | HttpClient.HttpClient
-> =>
-  Layer.mergeAll(
-    adapters.engineGateway ?? EngineGateway.Default,
+> => {
+  const engineGateway: Layer.Layer<
+    EngineGateway,
+    never,
+    HttpClient.HttpClient
+  > = adapters.engineGateway ?? EngineGateway.Default;
+  return Layer.mergeAll(
+    engineGateway,
+    EngineCatalog.Default.pipe(Layer.provide(engineGateway)),
     EnginePool.Default,
-    Layer.orDie(
-      adapters.jobRepository ??
-        JobRepository.Default.pipe(Layer.provide(DatabaseService.Default)),
-    ),
+    createRepositoryLayer(adapters),
+    Layer.orDie(adapters.inputStorage ?? InputStorage.Default),
     RateLimiter.Default,
     Layer.orDie(adapters.resultStorage ?? ResultStorage.Default),
     SecurityService.Default,
   );
+};
 
 /**
  * Creates the complete Effect layer graph from validated configuration.
@@ -89,11 +125,22 @@ const createAppLayer = (
   const ports: Layer.Layer<PortContext> = createPortLayer(adapters).pipe(
     Layer.provide(createPlatformLayer(config)),
   );
-  const services: Layer.Layer<Dispatcher | JobService> = Layer.mergeAll(
-    Dispatcher.Default,
-    JobService.Default,
-  ).pipe(Layer.provide(Layer.merge(configLayer, ports)));
-  return Layer.mergeAll(configLayer, ports, services).pipe(Layer.orDie);
+  const foundation: Layer.Layer<ConfigService | PortContext> = Layer.merge(
+    configLayer,
+    ports,
+  );
+  // The job service validates a request against the published catalog, so the
+  // model service is built first and handed to the layer that needs it.
+  const models: Layer.Layer<ModelService> = ModelService.Default.pipe(
+    Layer.provide(foundation),
+  );
+  const services: Layer.Layer<Dispatcher | ImageService | JobService> =
+    Layer.mergeAll(
+      Dispatcher.Default,
+      ImageService.Default,
+      JobService.Default,
+    ).pipe(Layer.provide(Layer.merge(foundation, models)));
+  return Layer.mergeAll(configLayer, ports, models, services).pipe(Layer.orDie);
 };
 
 /**
@@ -114,4 +161,5 @@ export {
   createAppRuntime,
   createPlatformLayer,
   createPortLayer,
+  createRepositoryLayer,
 };

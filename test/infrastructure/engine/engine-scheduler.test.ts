@@ -15,6 +15,7 @@ import type {
 import { EngineGateway } from "@app/infrastructure/engine/engine.service";
 import type {
   EngineCapabilities,
+  EngineGenerationRequest,
   EngineJob,
   EngineReservation,
   EngineRuntimeState,
@@ -31,15 +32,17 @@ import {
   toEngineViews,
 } from "@app/infrastructure/engine/pool/engine-pool.helpers";
 import { EnginePool } from "@app/infrastructure/engine/pool/engine-pool.service";
-import type { JobCreateRequest } from "@app/modules/jobs/job.types";
 import { FetchHttpClient } from "@effect/platform";
+import {
+  createCapabilitiesFixture,
+  createGenerationFixture,
+} from "@test/fixtures/engine.fixture";
 import {
   createPlatformConfigFixture,
   getFirstEngineFixture,
-  JobRequestFixture,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
-import { TestRemoteJobId } from "@test/fixtures/test.constants";
+import { TestRemoteJobId, TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Either, Layer, Option } from "effect";
 
 /** Identifier of the second engine used to exercise least-loaded ordering. */
@@ -79,7 +82,7 @@ const RecordingAdapter: EngineGatewayShape = {
       status: "cancelled",
     }),
   capabilities: (_engine: EngineConfig): Effect.Effect<EngineCapabilities> =>
-    Effect.succeed({ outputFormats: [], supportsImageGeneration: true }),
+    Effect.succeed(createCapabilitiesFixture()),
   poll: (
     _engine: EngineConfig,
     remoteJobId: string,
@@ -92,13 +95,15 @@ const RecordingAdapter: EngineGatewayShape = {
     }),
   submit: (
     _engine: EngineConfig,
-    _request: JobCreateRequest,
+    _generation: EngineGenerationRequest,
   ): Effect.Effect<EngineSubmission> => Effect.succeed({ id: "submitted" }),
 };
 
 describe("engine scheduler state transitions", (): void => {
   test("orders compatible engines by relative load", (): void => {
-    const config: PlatformConfig = createTwoEngineConfig("/tmp/engine-order");
+    const config: PlatformConfig = createTwoEngineConfig(
+      `${TestTempRoot}/engine-order`,
+    );
     const loaded: ReadonlyMap<string, EngineRuntimeState> = new Map(
       createInitialEngineState(config.engines),
     ).set(TestIdentifier.engine, {
@@ -117,7 +122,9 @@ describe("engine scheduler state transitions", (): void => {
   });
 
   test("breaks a load tie on the engine identifier", (): void => {
-    const config: PlatformConfig = createTwoEngineConfig("/tmp/engine-tie");
+    const config: PlatformConfig = createTwoEngineConfig(
+      `${TestTempRoot}/engine-tie`,
+    );
     const selected: EngineConfig | undefined = selectEngine(
       config.engines,
       createInitialEngineState(config.engines),
@@ -129,7 +136,7 @@ describe("engine scheduler state transitions", (): void => {
 
   test("clears failures and reopens the circuit on success", (): void => {
     const config: PlatformConfig = createPlatformConfigFixture(
-      "/tmp/engine-success",
+      `${TestTempRoot}/engine-success`,
     );
     const failed: ReadonlyMap<string, EngineRuntimeState> = recordEngineFailure(
       config,
@@ -152,7 +159,7 @@ describe("engine scheduler state transitions", (): void => {
 
   test("leaves state untouched for an engine it does not know", (): void => {
     const config: PlatformConfig = createPlatformConfigFixture(
-      "/tmp/engine-unknown",
+      `${TestTempRoot}/engine-unknown`,
     );
     const states: ReadonlyMap<string, EngineRuntimeState> =
       createInitialEngineState(config.engines);
@@ -166,7 +173,7 @@ describe("engine scheduler state transitions", (): void => {
 
   test("never drives a release below zero", (): void => {
     const config: PlatformConfig = createPlatformConfigFixture(
-      "/tmp/engine-release",
+      `${TestTempRoot}/engine-release`,
     );
     const released: ReadonlyMap<string, EngineRuntimeState> =
       releaseEngineReservation(
@@ -178,7 +185,7 @@ describe("engine scheduler state transitions", (): void => {
 
   test("refuses a targeted reservation for an incompatible model", (): void => {
     const config: PlatformConfig = createPlatformConfigFixture(
-      "/tmp/engine-targeted",
+      `${TestTempRoot}/engine-targeted`,
     );
     const [reservation]: readonly [
       Option.Option<EngineReservation>,
@@ -194,8 +201,9 @@ describe("engine scheduler state transitions", (): void => {
   });
 
   test("reports an engine with no state as offline", (): void => {
-    const config: PlatformConfig =
-      createPlatformConfigFixture("/tmp/engine-view");
+    const config: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/engine-view`,
+    );
     const views: readonly EngineView[] = toEngineViews(
       config,
       new Map<string, EngineRuntimeState>(),
@@ -208,8 +216,9 @@ describe("engine scheduler state transitions", (): void => {
 
 describe("engine scheduler service", (): void => {
   test("lists engines and records success through the pool port", async (): Promise<void> => {
-    const config: PlatformConfig =
-      createPlatformConfigFixture("/tmp/engine-svc");
+    const config: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/engine-svc`,
+    );
     const views: readonly EngineView[] = await Effect.runPromise(
       EnginePool.pipe(
         Effect.flatMap(
@@ -233,8 +242,9 @@ describe("engine scheduler service", (): void => {
   });
 
   test("builds the gateway service with the stable-diffusion adapter registered", async (): Promise<void> => {
-    const config: PlatformConfig =
-      createPlatformConfigFixture("/tmp/engine-gw");
+    const config: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/engine-gw`,
+    );
     const result: Either.Either<EngineCapabilities, EngineGatewayError> =
       await Effect.runPromise(
         EngineGateway.pipe(
@@ -265,8 +275,9 @@ describe("engine scheduler service", (): void => {
 
 describe("engine gateway routing", (): void => {
   test("dispatches every operation to the registered adapter", async (): Promise<void> => {
-    const config: PlatformConfig =
-      createPlatformConfigFixture("/tmp/engine-route");
+    const config: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/engine-route`,
+    );
     const engine: EngineConfig = getFirstEngineFixture(config);
     const gateway: EngineGatewayShape = createEngineGatewayRouter({
       [engine.provider]: RecordingAdapter,
@@ -281,7 +292,7 @@ describe("engine gateway routing", (): void => {
       gateway.cancel(engine, TestRemoteJobId.router),
     );
     const submitted: EngineSubmission = await Effect.runPromise(
-      gateway.submit(engine, JobRequestFixture),
+      gateway.submit(engine, createGenerationFixture()),
     );
     expect(capabilities.supportsImageGeneration).toBe(true);
     expect(polled.id).toBe("poll:remote-1");
@@ -290,8 +301,9 @@ describe("engine gateway routing", (): void => {
   });
 
   test("fails every operation when no adapter is registered", async (): Promise<void> => {
-    const config: PlatformConfig =
-      createPlatformConfigFixture("/tmp/engine-none");
+    const config: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/engine-none`,
+    );
     const engine: EngineConfig = getFirstEngineFixture(config);
     const gateway: EngineGatewayShape = createEngineGatewayRouter({});
     const outcomes: readonly Either.Either<unknown, EngineGatewayError>[] =

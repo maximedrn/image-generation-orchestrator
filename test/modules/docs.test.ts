@@ -8,8 +8,10 @@ import { DocsModule } from "@app/modules/docs/docs.module";
 import type { OpenApiDocument } from "@app/modules/docs/docs.types";
 import { EnginesModule } from "@app/modules/engines/engines.module";
 import { HealthModule } from "@app/modules/health/health.module";
+import { ImagesModule } from "@app/modules/images/images.module";
 import { JobsModule } from "@app/modules/jobs/jobs.module";
 import { MetricsModule } from "@app/modules/metrics/metrics.module";
+import { ModelsModule } from "@app/modules/models/models.module";
 import {
   FastifyAdapter,
   type NestFastifyApplication,
@@ -54,8 +56,10 @@ const bootAllModules = async (): Promise<{
       DocsModule,
       EnginesModule,
       HealthModule,
+      ImagesModule,
       JobsModule,
       MetricsModule,
+      ModelsModule,
     ],
   }).compile();
   const adapter: FastifyAdapter = new FastifyAdapter({ logger: false });

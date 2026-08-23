@@ -25,7 +25,11 @@ import {
   createJobFixture,
   createPlatformConfigFixture,
 } from "@test/fixtures/platform.fixture";
-import { TestArtefact, TestImagePayload } from "@test/fixtures/test.constants";
+import {
+  TestArtefact,
+  TestImagePayload,
+  TestTempRoot,
+} from "@test/fixtures/test.constants";
 import { Effect, Either, Layer, Option } from "effect";
 
 /** Harnesses opened by the running test. */
@@ -88,7 +92,7 @@ afterEach((): void => {
 describe("result storage against a real filesystem", (): void => {
   test("writes, reads back and removes one published result", async (): Promise<void> => {
     const config: PlatformConfig = createPlatformConfigFixture(
-      `/tmp/platform-storage-${crypto.randomUUID()}`,
+      `${TestTempRoot}/platform-storage-${crypto.randomUUID()}`,
     );
     const written: Either.Either<JobResult, StorageError> = await runStorage(
       config,
@@ -123,7 +127,7 @@ describe("result storage against a real filesystem", (): void => {
 
   test("reports a published result whose file vanished", async (): Promise<void> => {
     const config: PlatformConfig = createPlatformConfigFixture(
-      `/tmp/platform-storage-${crypto.randomUUID()}`,
+      `${TestTempRoot}/platform-storage-${crypto.randomUUID()}`,
     );
     const outcome: Either.Either<StoredResult, StorageError> = await runStorage(
       config,
@@ -161,7 +165,7 @@ describe("result storage against a real filesystem", (): void => {
 
   test("reports a removal the filesystem refuses", async (): Promise<void> => {
     const config: PlatformConfig = createPlatformConfigFixture(
-      `/tmp/platform-storage-${crypto.randomUUID()}`,
+      `${TestTempRoot}/platform-storage-${crypto.randomUUID()}`,
     );
     const outcome: Either.Either<void, StorageError> = await runStorage(
       config,
@@ -182,7 +186,7 @@ describe("result storage against a real filesystem", (): void => {
 describe("publication rollback", (): void => {
   test("removes the temporary file when publishing the result fails", async (): Promise<void> => {
     const config: PlatformConfig = createPlatformConfigFixture(
-      `/tmp/platform-storage-${crypto.randomUUID()}`,
+      `${TestTempRoot}/platform-storage-${crypto.randomUUID()}`,
     );
     const jobId: string = "publish-conflict";
     const finalPath: string = `${config.storage.root}/results/${jobId}/0.png`;
@@ -234,7 +238,7 @@ describe("database service lifecycle", (): void => {
 
 describe("database file conflicts", (): void => {
   test("reports a database path already taken by a directory", async (): Promise<void> => {
-    const root: string = `/tmp/platform-db-${crypto.randomUUID()}`;
+    const root: string = `${TestTempRoot}/platform-db-${crypto.randomUUID()}`;
     await Bun.$`mkdir -p ${root}/app.sqlite`.quiet();
     await Bun.write(`${root}/app.sqlite/occupied`, "x");
     const outcome: Either.Either<unknown, DatabaseError> =

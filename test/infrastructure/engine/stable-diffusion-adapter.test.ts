@@ -38,12 +38,12 @@ import {
   HttpClient,
   type HttpClientRequest,
 } from "@effect/platform";
+import { createGenerationFixture } from "@test/fixtures/engine.fixture";
 import {
   createPlatformConfigFixture,
   getFirstEngineFixture,
-  JobRequestFixture,
 } from "@test/fixtures/platform.fixture";
-import { TestRemoteJobId } from "@test/fixtures/test.constants";
+import { TestRemoteJobId, TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Either } from "effect";
 
 /** Native job payload satisfying StableDiffusionJobSchema. */
@@ -97,7 +97,9 @@ const startEngine = (
  * @returns {EngineConfig} Engine configuration under test.
  */
 const engineAt = (url: string): EngineConfig => {
-  const config: PlatformConfig = createPlatformConfigFixture("/tmp/sdcpp");
+  const config: PlatformConfig = createPlatformConfigFixture(
+    `${TestTempRoot}/sdcpp`,
+  );
   return { ...getFirstEngineFixture(config), url };
 };
 
@@ -211,7 +213,7 @@ describe("stable-diffusion.cpp adapter over http", (): void => {
           submitStableDiffusionJob(
             client,
             engineAt(engine.url.origin),
-            JobRequestFixture,
+            createGenerationFixture(),
           ),
       );
     await engine.stop(true);

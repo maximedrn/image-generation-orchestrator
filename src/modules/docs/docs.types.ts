@@ -22,6 +22,7 @@ interface OpenApiResponse {
 /** One documented request body. */
 interface OpenApiRequestBody {
   readonly content: OpenApiContent;
+  readonly description?: string;
   readonly required: boolean;
 }
 

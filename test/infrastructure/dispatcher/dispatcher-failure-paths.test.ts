@@ -10,35 +10,20 @@ import { cancelUnboundRemoteJob } from "@app/infrastructure/dispatcher/stages/di
 import { processClaimedJob } from "@app/infrastructure/dispatcher/stages/dispatcher-worker.service";
 import type { EngineGatewayError } from "@app/infrastructure/engine/engine.interface";
 import type { EngineJob } from "@app/infrastructure/engine/engine.types";
+import type { InputImage } from "@app/modules/images/image.types";
 import { JobStatus } from "@app/modules/jobs/job.constants";
 import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
 import type { Job } from "@app/modules/jobs/job.types";
 import {
   claimFixtureJob,
+  closeTrackedHarnesses,
   completedRemoteJob,
-  createWorkerHarness,
+  openTrackedHarness,
   RemoteJobId,
   type WorkerHarness,
 } from "@test/fixtures/dispatcher-worker.fixture";
 import { TestFailureMessage } from "@test/fixtures/test.constants";
 import { Effect, Option } from "effect";
-
-/** Harnesses opened by the running test, closed once it settles. */
-const OpenHarnesses: WorkerHarness[] = [];
-
-/**
- * Opens one tracked harness so the database is always closed afterwards.
- *
- * @param {Parameters<typeof createWorkerHarness>[0]} options - Scenario options.
- * @returns {WorkerHarness} Tracked worker harness.
- */
-const openHarness = (
-  options: Parameters<typeof createWorkerHarness>[0],
-): WorkerHarness => {
-  const harness: WorkerHarness = createWorkerHarness(options);
-  OpenHarnesses.push(harness);
-  return harness;
-};
 
 /**
  * Replaces the harness gateway so every upstream call fails.
@@ -59,15 +44,11 @@ const withFailingGateway = (
   },
 });
 
-afterEach((): void => {
-  for (const harness of OpenHarnesses.splice(0)) {
-    harness.database.client.close();
-  }
-});
+afterEach(closeTrackedHarnesses);
 
 describe("dispatcher polling gives up safely", (): void => {
   test("stops polling once the engine circuit threshold is reached", async (): Promise<void> => {
-    const harness: WorkerHarness = openHarness({
+    const harness: WorkerHarness = openTrackedHarness({
       script: { responses: [completedRemoteJob()] },
     });
     const job: Job = await claimFixtureJob(harness, "poll-threshold");
@@ -105,7 +86,7 @@ describe("dispatcher polling gives up safely", (): void => {
   });
 
   test("stops polling when the durable job disappeared", async (): Promise<void> => {
-    const harness: WorkerHarness = openHarness({
+    const harness: WorkerHarness = openTrackedHarness({
       script: { responses: [completedRemoteJob()] },
     });
     await Effect.runPromise(
@@ -126,7 +107,7 @@ describe("dispatcher polling gives up safely", (): void => {
   });
 
   test("stops polling when the job left the running state", async (): Promise<void> => {
-    const harness: WorkerHarness = openHarness({
+    const harness: WorkerHarness = openTrackedHarness({
       script: { responses: [completedRemoteJob()] },
     });
     const job: Job = await claimFixtureJob(harness, "poll-not-running");
@@ -155,7 +136,7 @@ describe("dispatcher polling gives up safely", (): void => {
 
 describe("dispatcher submission failure containment", (): void => {
   test("records a scheduler failure when unbound remote cancellation fails", async (): Promise<void> => {
-    const harness: WorkerHarness = openHarness({
+    const harness: WorkerHarness = openTrackedHarness({
       script: { responses: [completedRemoteJob()] },
     });
     await Effect.runPromise(
@@ -170,7 +151,7 @@ describe("dispatcher submission failure containment", (): void => {
   });
 
   test("gives the engine slot back when binding cannot be persisted", async (): Promise<void> => {
-    const harness: WorkerHarness = openHarness({
+    const harness: WorkerHarness = openTrackedHarness({
       script: { responses: [completedRemoteJob()] },
     });
     const job: Job = await claimFixtureJob(harness, "bind-failure");
@@ -206,7 +187,7 @@ describe("dispatcher submission failure containment", (): void => {
 
 describe("dispatcher persistence failures stay contained", (): void => {
   test("logs instead of throwing when the retry transition cannot be written", async (): Promise<void> => {
-    const harness: WorkerHarness = openHarness({
+    const harness: WorkerHarness = openTrackedHarness({
       script: {
         responses: [],
         submitError: new EngineUnavailableError({
@@ -233,8 +214,42 @@ describe("dispatcher persistence failures stay contained", (): void => {
     expect(harness.poolCalls.release).toBe(1);
   });
 
+  // The sibling case above loses the transition after an engine failure; this
+  // one loses it after a purely local resolution failure, which takes the other
+  // branch and must stay just as contained.
+  test("logs instead of throwing when a resolution retry cannot be written", async (): Promise<void> => {
+    const harness: WorkerHarness = openTrackedHarness({
+      script: { responses: [completedRemoteJob()] },
+    });
+    const job: Job = await claimFixtureJob(harness, "resolution-write-failure");
+    await Effect.runPromise(
+      processClaimedJob(job, harness.reservation, {
+        ...harness.dependencies,
+        inputRepository: {
+          ...harness.dependencies.inputRepository,
+          listForJob: (): Effect.Effect<readonly InputImage[], DatabaseError> =>
+            Effect.fail(
+              new DatabaseError({ message: TestFailureMessage.databaseGone }),
+            ),
+        },
+        repository: {
+          ...harness.repository,
+          transition: (): Effect.Effect<Option.Option<Job>, DatabaseError> =>
+            Effect.fail(
+              new DatabaseError({ message: TestFailureMessage.databaseLocked }),
+            ),
+        },
+      }),
+    );
+    // Nothing reached the engine, so the breaker stays closed and the slot goes
+    // back even though neither the inputs nor the retry could be written.
+    expect(harness.gatewayCalls.submit).toBe(0);
+    expect(harness.poolCalls.failure).toBe(0);
+    expect(harness.poolCalls.release).toBe(1);
+  });
+
   test("defers to lease recovery when polling loses durable storage", async (): Promise<void> => {
-    const harness: WorkerHarness = openHarness({
+    const harness: WorkerHarness = openTrackedHarness({
       script: { responses: [completedRemoteJob()] },
     });
     const job: Job = await claimFixtureJob(harness, "poll-database-loss");
@@ -258,7 +273,7 @@ describe("dispatcher persistence failures stay contained", (): void => {
 
 describe("remote job lost by the engine", (): void => {
   test("requeues instead of polling a remote job the engine forgot", async (): Promise<void> => {
-    const harness: WorkerHarness = openHarness({
+    const harness: WorkerHarness = openTrackedHarness({
       script: { responses: [completedRemoteJob()] },
     });
     const job: Job = await claimFixtureJob(harness, "remote-forgotten");

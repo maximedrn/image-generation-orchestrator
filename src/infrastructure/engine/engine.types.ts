@@ -1,14 +1,54 @@
 import type { EngineConfig } from "@app/core/config/config.types";
 import type {
+  EngineFeature,
   EngineHealth,
   EngineJobStatus,
 } from "@app/infrastructure/engine/engine.constants";
-import type { OutputFormatValue } from "@app/modules/jobs/job.types";
+import type {
+  JobCreateRequest,
+  OutputFormatValue,
+} from "@app/modules/jobs/job.types";
 
-/** Provider-neutral engine capability contract used by readiness checks. */
+/**
+ * One LoRA an engine can apply.
+ *
+ * The name is what the public catalog publishes and a request selects; the
+ * path is what the engine needs and never leaves the platform, since it
+ * describes the engine's filesystem.
+ */
+interface EngineLora {
+  readonly name: string;
+  readonly path: string;
+}
+
+/** Provider-neutral engine capability contract used by readiness and routing. */
 interface EngineCapabilities {
+  readonly features: readonly EngineFeatureValue[];
+  readonly loras: readonly EngineLora[];
   readonly outputFormats: readonly OutputFormatValue[];
+  readonly samplers: readonly string[];
+  readonly schedulers: readonly string[];
   readonly supportsImageGeneration: boolean;
+  readonly upscalers: readonly string[];
+}
+
+/** One LoRA bound to the engine path that will apply it. */
+interface EngineLoraBinding {
+  readonly path: string;
+  readonly weight: number;
+}
+
+/**
+ * One generation with every reference already resolved.
+ *
+ * The durable job stores image identifiers and LoRA names; an adapter needs
+ * bytes and paths. Resolving them before the adapter is called keeps the
+ * adapter a pure translator and the persisted request small.
+ */
+interface EngineGenerationRequest {
+  readonly images: Readonly<Record<string, string>>;
+  readonly job: JobCreateRequest;
+  readonly loras: readonly EngineLoraBinding[];
 }
 
 /** One provider-neutral generated image returned by an inference engine. */
@@ -49,6 +89,9 @@ interface EngineSubmission {
   readonly id: string;
 }
 
+/** Engine capability literal union. */
+type EngineFeatureValue = (typeof EngineFeature)[keyof typeof EngineFeature];
+
 /** Scheduler health literal union. */
 type EngineHealthValue = (typeof EngineHealth)[keyof typeof EngineHealth];
 
@@ -82,6 +125,8 @@ interface EngineReservation {
 
 export type {
   EngineCapabilities,
+  EngineFeatureValue,
+  EngineGenerationRequest,
   EngineHealthValue,
   EngineImageResult,
   EngineImageResultSet,
@@ -89,6 +134,8 @@ export type {
   EngineJobError,
   EngineJobProgress,
   EngineJobStatusValue,
+  EngineLora,
+  EngineLoraBinding,
   EngineReservation,
   EngineRuntimeState,
   EngineSubmission,

@@ -5,6 +5,7 @@ import { createLeaseDeadline } from "@app/infrastructure/dispatcher/dispatcher.h
 import type { DispatcherWorkerDependencies } from "@app/infrastructure/dispatcher/dispatcher.types";
 import { retryOrFailJob } from "@app/infrastructure/dispatcher/stages/dispatcher-persistence.service";
 import { pollRemoteJob } from "@app/infrastructure/dispatcher/stages/dispatcher-poll.service";
+import type { ResolutionError } from "@app/infrastructure/dispatcher/stages/dispatcher-resolution.service";
 import type { EngineGatewayError } from "@app/infrastructure/engine/engine.interface";
 import type {
   EngineReservation,
@@ -47,6 +48,39 @@ const handleSubmissionFailure = (
       Effect.logError(DispatcherMessage.submissionFailed, {
         engineId: reservation.engine.id,
         errorMessage: error.message,
+        errorTag: error._tag,
+        jobId: job.id,
+      }),
+    ),
+  );
+
+/**
+ * Records one local resolution failure and applies bounded job retry policy.
+ *
+ * Kept apart from an engine failure on purpose: a storage or database problem
+ * says nothing about the engine, and letting it open the circuit breaker would
+ * take a healthy engine out of rotation for a fault it had no part in.
+ *
+ * @param {Job} job - Claimed job whose inputs could not be read.
+ * @param {ResolutionError} error - Local resolution failure.
+ * @param {DispatcherWorkerDependencies} dependencies - Worker dependencies.
+ * @returns {Effect.Effect<void>} Contained retry/logging effect.
+ */
+const handleResolutionFailure = (
+  job: Job,
+  error: ResolutionError,
+  dependencies: DispatcherWorkerDependencies,
+): Effect.Effect<void> =>
+  retryOrFailJob(job, dependencies).pipe(
+    Effect.catchAll(
+      (databaseError: DatabaseError): Effect.Effect<void> =>
+        Effect.logError(DispatcherMessage.retryPersistenceFailed, {
+          errorTag: databaseError._tag,
+          jobId: job.id,
+        }),
+    ),
+    Effect.zipRight(
+      Effect.logError(DispatcherMessage.resolutionFailed, {
         errorTag: error._tag,
         jobId: job.id,
       }),
@@ -235,6 +269,7 @@ export {
   bindSubmittedJob,
   cancelUnboundRemoteJob,
   handlePostSubmissionFailure,
+  handleResolutionFailure,
   handleSubmissionFailure,
   pollBoundSubmission,
 };

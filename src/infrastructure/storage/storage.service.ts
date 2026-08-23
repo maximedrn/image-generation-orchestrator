@@ -1,13 +1,18 @@
 import { ConfigService } from "@app/core/config/config.service";
 import type { PlatformConfig } from "@app/core/config/config.types";
 import { StorageError } from "@app/core/errors/error.types";
-import { PayloadEncoding } from "@app/core/runtime/runtime.constants";
 import { ServiceTag } from "@app/core/runtime/service.constants";
-import { ContentDigest } from "@app/core/security/security.constants";
 import {
   StorageLayout,
   StorageMessage,
 } from "@app/infrastructure/storage/storage.constants";
+import {
+  computeSha256,
+  decodeBase64,
+  mapStorageError,
+  publishFile,
+  storageMessage,
+} from "@app/infrastructure/storage/storage.helpers";
 import type {
   ResultStorageShape,
   StoredResult,
@@ -19,55 +24,6 @@ import {
 import type { JobResult, OutputFormatValue } from "@app/modules/jobs/job.types";
 import { FileSystem } from "@effect/platform/FileSystem";
 import { Effect, Stream } from "effect";
-
-/**
- * Converts base64 output from an inference engine to bytes.
- *
- * @param {string} base64 - Base64 payload without a data URL prefix.
- * @returns {Uint8Array} Decoded bytes.
- */
-const decodeBase64 = (base64: string): Uint8Array =>
-  new Uint8Array(Buffer.from(base64, PayloadEncoding.base64));
-
-/**
- * Computes a SHA-256 digest using Bun's native hashing implementation.
- *
- * @param {Uint8Array} bytes - Result bytes.
- * @returns {string} Lower-case hexadecimal SHA-256 digest.
- */
-const computeSha256 = (bytes: Uint8Array): string =>
-  new Bun.CryptoHasher(ContentDigest.algorithm)
-    .update(bytes)
-    .digest(ContentDigest.encoding);
-
-/**
- * Maps storage filesystem errors to the explicit application error channel.
- *
- * @param {string} message - Stable operator-facing context.
- * @returns {(cause: unknown) => StorageError} Mapping function.
- */
-const mapStorageError =
-  (message: string): ((cause: unknown) => StorageError) =>
-  (cause: unknown): StorageError =>
-    new StorageError({ cause, message });
-
-/**
- * Best-effort removal of a temporary result file after a failed publication.
- *
- * Cleanup failures are intentionally ignored so the original storage failure
- * remains the only error exposed to callers.
- *
- * @param {FileSystem} fileSystem - Effect filesystem adapter.
- * @param {string} temporaryPath - Temporary file path to remove.
- * @returns {Effect.Effect<void>} Best-effort cleanup effect.
- */
-const removeTemporaryResult = (
-  fileSystem: FileSystem,
-  temporaryPath: string,
-): Effect.Effect<void> =>
-  fileSystem
-    .remove(temporaryPath)
-    .pipe(Effect.catchAll((): Effect.Effect<void> => Effect.void));
 
 /**
  * Reads one stored result as a streaming response.
@@ -86,14 +42,14 @@ const readStoredResult = (
       .pipe(
         Effect.mapError(
           mapStorageError(
-            `${StorageMessage.accessFailed}${StorageLayout.messageSeparator}${metadata.path}`,
+            storageMessage(StorageMessage.accessFailed, metadata.path),
           ),
         ),
       );
     if (!exists) {
       return yield* Effect.fail(
         new StorageError({
-          message: `${StorageMessage.missingFile}${StorageLayout.messageSeparator}${metadata.path}`,
+          message: storageMessage(StorageMessage.missingFile, metadata.path),
         }),
       );
     }
@@ -104,7 +60,7 @@ const readStoredResult = (
           .pipe(
             Stream.mapError(
               mapStorageError(
-                `${StorageMessage.streamFailed}${StorageLayout.messageSeparator}${metadata.path}`,
+                storageMessage(StorageMessage.streamFailed, metadata.path),
               ),
             ),
           ),
@@ -128,7 +84,7 @@ const removeStoredResult = (
     .pipe(
       Effect.mapError(
         mapStorageError(
-          `${StorageMessage.removeFailed}${StorageLayout.messageSeparator}${metadata.path}`,
+          storageMessage(StorageMessage.removeFailed, metadata.path),
         ),
       ),
     );
@@ -156,42 +112,23 @@ const writeStoredResult = (
     const resultDirectory: string = `${config.storage.root}${StorageLayout.pathSeparator}${StorageLayout.resultsDirectory}${StorageLayout.pathSeparator}${jobId}`;
     const extension: string = OutputExtension[outputFormat];
     const finalPath: string = `${resultDirectory}${StorageLayout.pathSeparator}${index}${StorageLayout.extensionSeparator}${extension}`;
-    const temporaryPath: string = `${finalPath}${StorageLayout.extensionSeparator}${crypto.randomUUID()}${StorageLayout.temporarySuffix}`;
     const bytes: Uint8Array = decodeBase64(base64);
     yield* fileSystem
       .makeDirectory(resultDirectory, { recursive: true })
       .pipe(
         Effect.mapError(
           mapStorageError(
-            `${StorageMessage.createDirectoryFailed}${StorageLayout.messageSeparator}${resultDirectory}`,
-          ),
-        ),
-      );
-    const publishResult: Effect.Effect<void, StorageError> = fileSystem
-      .writeFile(temporaryPath, bytes)
-      .pipe(
-        Effect.mapError(
-          mapStorageError(
-            `${StorageMessage.writeFailed}${StorageLayout.messageSeparator}${temporaryPath}`,
-          ),
-        ),
-        Effect.zipRight(
-          fileSystem
-            .rename(temporaryPath, finalPath)
-            .pipe(
-              Effect.mapError(
-                mapStorageError(
-                  `${StorageMessage.publishFailed}${StorageLayout.messageSeparator}${finalPath}`,
-                ),
-              ),
+            storageMessage(
+              StorageMessage.createDirectoryFailed,
+              resultDirectory,
             ),
-        ),
-        Effect.tapError(
-          (): Effect.Effect<void> =>
-            removeTemporaryResult(fileSystem, temporaryPath),
+          ),
         ),
       );
-    yield* publishResult;
+    yield* publishFile(fileSystem, finalPath, bytes, {
+      publishFailed: StorageMessage.publishFailed,
+      writeFailed: StorageMessage.writeFailed,
+    });
     return {
       index,
       jobId,
@@ -242,12 +179,9 @@ class ResultStorage extends Effect.Service<ResultStorage>()(
 ) {}
 
 export {
-  computeSha256,
   createResultStorage,
-  decodeBase64,
   ResultStorage,
   readStoredResult,
   removeStoredResult,
-  removeTemporaryResult,
   writeStoredResult,
 };

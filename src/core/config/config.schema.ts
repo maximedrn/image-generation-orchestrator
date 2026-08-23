@@ -3,7 +3,9 @@ import {
   ConfigSchemaLimits,
   EngineBackend,
   EngineProvider,
+  ModelFeature,
 } from "@app/core/config/config.constants";
+import type { ModelFeatureValue } from "@app/core/config/config.types";
 import { Schema } from "effect";
 
 /** Non-empty string reused by every textual configuration field. */
@@ -79,17 +81,48 @@ const QueueSchema = Schema.Struct({
 const LimitsSchema = Schema.Struct({
   maxBatch: PositiveInteger,
   maxHeight: PositiveInteger,
+  maxImageBytes: PositiveInteger,
   maxInputBytes: PositiveInteger,
+  maxInputPixels: PositiveInteger,
   maxJobCost: PositiveInteger,
+  maxLoras: PositiveInteger,
   maxPixels: PositiveInteger,
+  maxReferenceImages: PositiveInteger,
   maxSteps: PositiveInteger,
   maxWidth: PositiveInteger,
 });
 
-/** Per-model safety bounds section. */
+/** Per-model safety bounds and declared capabilities section. */
 const ModelSchema = Schema.Struct({
+  // Absent means text-to-image only: an alias whose engine loaded nothing but a
+  // checkpoint is the common case, and it should not have to say so.
+  features: Schema.optionalWith(
+    Schema.Array(
+      Schema.Literal(
+        ModelFeature.controlNet,
+        ModelFeature.hires,
+        ModelFeature.imageToImage,
+        ModelFeature.inpaint,
+        ModelFeature.ipAdapter,
+        ModelFeature.lora,
+        ModelFeature.referenceImages,
+      ),
+    ),
+    {
+      /** Value used when the key is absent from the document. */
+      default: (): readonly ModelFeatureValue[] => [],
+    },
+  ),
   maxHeight: PositiveInteger,
   maxWidth: PositiveInteger,
+});
+
+/** Engine capability catalog refresh section. */
+const CatalogSchema = Schema.Struct({
+  refreshSeconds: boundedInteger(
+    ConfigSchemaLimits.catalogRefreshSecondsMin,
+    ConfigSchemaLimits.catalogRefreshSecondsMax,
+  ),
 });
 
 /** One registered inference-engine instance. */
@@ -143,6 +176,7 @@ const RateLimitSchema = Schema.Struct({
 
 /** Complete YAML document accepted by the platform. */
 const PlatformConfigFileSchema = Schema.Struct({
+  catalog: CatalogSchema,
   engines: Schema.Array(EngineSchema),
   limits: LimitsSchema,
   models: Schema.Record({ key: NonEmptyString, value: ModelSchema }),
@@ -150,7 +184,13 @@ const PlatformConfigFileSchema = Schema.Struct({
   rateLimit: RateLimitSchema,
   security: SecuritySchema,
   server: ServerSchema,
-  storage: Schema.Struct({ root: NonEmptyString }),
+  storage: Schema.Struct({
+    inputRetentionHours: boundedInteger(
+      ConfigSchemaLimits.retentionHoursMin,
+      ConfigSchemaLimits.retentionHoursMax,
+    ),
+    root: NonEmptyString,
+  }),
 });
 
 /** Structurally decoded YAML document before the environment overlay. */

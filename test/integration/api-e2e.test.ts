@@ -1,72 +1,35 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { CoreModule } from "@app/core/core.module";
+import { ModelFeature } from "@app/core/config/config.constants";
 import { HttpErrorCode } from "@app/core/http/http.constants";
-import type {
-  HealthLiveResponse,
-  HealthReadyResponse,
-  PublicErrorResponse,
-} from "@app/core/http/http.types";
-import { HealthStatus } from "@app/modules/health/health.constants";
-import { HealthModule } from "@app/modules/health/health.module";
-import { JobStatus } from "@app/modules/jobs/job.constants";
+import type { PublicErrorResponse } from "@app/core/http/http.types";
+import type { InputImageResponse } from "@app/modules/images/image.types";
+import { JobMode, JobStatus } from "@app/modules/jobs/job.constants";
 import type { JobResponse } from "@app/modules/jobs/job.types";
-import { JobsModule } from "@app/modules/jobs/jobs.module";
+import type { ModelView } from "@app/modules/models/model.types";
+import type { NestFastifyApplication } from "@nestjs/platform-fastify";
 import {
-  FastifyAdapter,
-  type NestFastifyApplication,
-} from "@nestjs/platform-fastify";
-import { Test, type TestingModule } from "@nestjs/testing";
+  type ApiApp,
+  AuthHeader,
+  closeApiApps,
+  openApiApp,
+  uploadImage,
+  warmCatalog,
+} from "@test/fixtures/api-app.fixture";
 import {
-  createRuntimeHarness,
-  type RuntimeHarness,
-} from "@test/fixtures/app-runtime.fixture";
-import { JobRequestFixture } from "@test/fixtures/platform.fixture";
-import {
-  TestCaller,
-  TestHttpMethod,
-  TestRoute,
-} from "@test/fixtures/test.constants";
+  JobRequestFixture,
+  TestIdentifier,
+} from "@test/fixtures/platform.fixture";
+import { TestHttpMethod, TestRoute } from "@test/fixtures/test.constants";
 import type { LightMyRequestResponse } from "fastify";
 
-/** Applications and runtimes opened by the running test. */
-const OpenApps: { app: NestFastifyApplication; harness: RuntimeHarness }[] = [];
+/** Applications opened by the running test. */
+const OpenApps: ApiApp[] = [];
 
-/** Authorization header matching the fixture API key. */
-const AuthHeader = { authorization: TestCaller.bearerHeader } as const;
-
-/**
- * Boots the HTTP stack over one real application runtime.
- *
- * @param {Parameters<typeof createRuntimeHarness>[0]} options - Runtime options.
- * @returns {Promise<NestFastifyApplication>} Initialized application.
- */
-const createApiApp = async (
-  options: Parameters<typeof createRuntimeHarness>[0] = {},
-): Promise<NestFastifyApplication> => {
-  const harness: RuntimeHarness = createRuntimeHarness(options);
-  const moduleRef: TestingModule = await Test.createTestingModule({
-    imports: [CoreModule.register(harness.runtime), HealthModule, JobsModule],
-  }).compile();
-  const app: NestFastifyApplication =
-    moduleRef.createNestApplication<NestFastifyApplication>(
-      new FastifyAdapter({ logger: false }),
-    );
-  await app.init();
-  await app.getHttpAdapter().getInstance().ready();
-  OpenApps.push({ app, harness });
-  return app;
-};
-
-afterEach(async (): Promise<void> => {
-  for (const open of OpenApps.splice(0)) {
-    await open.app.close();
-    await open.harness.dispose();
-  }
-});
+afterEach((): Promise<void> => closeApiApps(OpenApps));
 
 describe("public job api over the real runtime", (): void => {
   test("admits, reads and cancels one job through durable storage", async (): Promise<void> => {
-    const app: NestFastifyApplication = await createApiApp();
+    const app: NestFastifyApplication = await openApiApp(OpenApps);
     const created: LightMyRequestResponse = await app.inject({
       headers: AuthHeader,
       method: TestHttpMethod.post,
@@ -106,57 +69,60 @@ describe("public job api over the real runtime", (): void => {
     );
   });
 
-  test("rejects a request naming a model no engine serves", async (): Promise<void> => {
-    const app: NestFastifyApplication = await createApiApp();
-    const response: LightMyRequestResponse = await app.inject({
+  // The whole point of the request union: one call combining a conditioning
+  // mode with modifiers that used to have nowhere to go.
+  test("admits an image-to-image job carrying control net, a lora and hires", async (): Promise<void> => {
+    const app: NestFastifyApplication = await openApiApp(OpenApps);
+    // Warm the catalog, as the background refresh would once an engine answers.
+    await warmCatalog(app);
+    const init: LightMyRequestResponse = await uploadImage(app);
+    const control: LightMyRequestResponse = await uploadImage(app);
+    expect(init.statusCode).toBe(201);
+    expect(control.statusCode).toBe(201);
+    const initImage: string = init.json<InputImageResponse>().id;
+    const controlImage: string = control.json<InputImageResponse>().id;
+    const created: LightMyRequestResponse = await app.inject({
       headers: AuthHeader,
       method: TestHttpMethod.post,
-      payload: { ...JobRequestFixture, model: "unregistered-model" },
+      payload: {
+        ...JobRequestFixture,
+        controlNet: { image: { imageId: controlImage }, strength: 0.9 },
+        hires: { denoisingStrength: 0.4, scale: 2, steps: 5 },
+        image: { imageId: initImage },
+        loras: [{ name: TestIdentifier.lora, weight: 0.8 }],
+        mode: JobMode.imageToImage,
+        strength: 0.65,
+      },
       url: TestRoute.jobCollection,
     });
-    expect(response.statusCode).toBe(400);
-    expect(response.json<PublicErrorResponse>().code).toBe(
-      HttpErrorCode.invalidRequest,
-    );
+    expect(created.statusCode).toBe(201);
+    const job: JobResponse = created.json<JobResponse>();
+    expect(job.status).toBe(JobStatus.queued);
+    // The durable request keeps the references, never the bytes behind them.
+    expect(JSON.stringify(job.request)).toContain(initImage);
   });
 
-  test("rejects a request exceeding the configured dimension budget", async (): Promise<void> => {
-    const app: NestFastifyApplication = await createApiApp();
+  test("publishes the catalog a client composes its request against", async (): Promise<void> => {
+    const app: NestFastifyApplication = await openApiApp(OpenApps);
+    await warmCatalog(app);
     const response: LightMyRequestResponse = await app.inject({
       headers: AuthHeader,
-      method: TestHttpMethod.post,
-      payload: { ...JobRequestFixture, height: 4096, width: 4096 },
-      url: TestRoute.jobCollection,
+      method: TestHttpMethod.get,
+      url: TestRoute.modelCollection,
     });
-    expect(response.statusCode).toBe(422);
-    expect(response.json<PublicErrorResponse>().code).toBe(
-      HttpErrorCode.limitExceeded,
-    );
-  });
-
-  test("rate limits admission once the window budget is spent", async (): Promise<void> => {
-    const app: NestFastifyApplication = await createApiApp();
-    const statuses: number[] = [];
-    for (let attempt: number = 0; attempt < 12; attempt += 1) {
-      const response: LightMyRequestResponse = await app.inject({
-        headers: AuthHeader,
-        method: TestHttpMethod.post,
-        payload: JobRequestFixture,
-        url: TestRoute.jobCollection,
-      });
-      statuses.push(response.statusCode);
-    }
-    expect(
-      statuses.filter((status: number): boolean => status === 201),
-    ).toHaveLength(10);
-    const limited: number = statuses.filter(
-      (status: number): boolean => status === 429,
-    ).length;
-    expect(limited).toBe(2);
+    expect(response.statusCode).toBe(200);
+    const catalog: readonly ModelView[] = response.json<readonly ModelView[]>();
+    expect(catalog).toHaveLength(1);
+    expect(catalog[0]?.id).toBe(TestIdentifier.model);
+    // Declared by the deployment, and answered whether an engine replied or not.
+    expect(catalog[0]?.features).toContain(ModelFeature.controlNet);
+    // Discovered from the engine, so present only once it has been probed.
+    expect(catalog[0]?.available).toBe(true);
+    expect(catalog[0]?.loras).toEqual([{ name: TestIdentifier.lora }]);
   });
 
   test("reports 404 for an unknown job and for an unpublished result", async (): Promise<void> => {
-    const app: NestFastifyApplication = await createApiApp();
+    const app: NestFastifyApplication = await openApiApp(OpenApps);
     const missing: LightMyRequestResponse = await app.inject({
       headers: AuthHeader,
       method: TestHttpMethod.get,
@@ -181,45 +147,5 @@ describe("public job api over the real runtime", (): void => {
       url: `/v1/jobs/${job.id}/results/0`,
     });
     expect(result.statusCode).toBe(404);
-  });
-});
-
-describe("health endpoints over the real runtime", (): void => {
-  test("reports liveness without touching any dependency", async (): Promise<void> => {
-    const app: NestFastifyApplication = await createApiApp();
-    const response: LightMyRequestResponse = await app.inject({
-      method: TestHttpMethod.get,
-      url: TestRoute.healthLive,
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json<HealthLiveResponse>()).toEqual({
-      status: HealthStatus.live,
-    });
-  });
-
-  test("reports readiness once an engine advertises image generation", async (): Promise<void> => {
-    const app: NestFastifyApplication = await createApiApp();
-    const response: LightMyRequestResponse = await app.inject({
-      method: TestHttpMethod.get,
-      url: TestRoute.healthReady,
-    });
-    expect(response.statusCode).toBe(200);
-    const body: HealthReadyResponse = response.json<HealthReadyResponse>();
-    expect(body.status).toBe(HealthStatus.ready);
-    expect(body.enginesAvailable).toBe(1);
-  });
-
-  test("refuses readiness when no engine can generate images", async (): Promise<void> => {
-    const app: NestFastifyApplication = await createApiApp({
-      engine: { supportsImageGeneration: false },
-    });
-    const response: LightMyRequestResponse = await app.inject({
-      method: TestHttpMethod.get,
-      url: TestRoute.healthReady,
-    });
-    expect(response.statusCode).toBe(503);
-    expect(response.json<PublicErrorResponse>().code).toBe(
-      HttpErrorCode.engineUnavailable,
-    );
   });
 });

@@ -17,6 +17,22 @@ const StableDiffusionJobKind = {
   imageGeneration: "img_gen",
 } as const;
 
+/**
+ * Native feature flags the capability probe reports per mode.
+ *
+ * The engine names each capability after the request field that uses it, so
+ * these double as the field names the request mapping emits.
+ */
+const StableDiffusionFeature = {
+  controlImage: "control_image",
+  hires: "hires",
+  initImage: "init_image",
+  ipAdapterImage: "ip_adapter_image",
+  lora: "lora",
+  maskImage: "mask_image",
+  refImages: "ref_images",
+} as const;
+
 /** stable-diffusion.cpp native asynchronous job states. */
 const StableDiffusionJobStatus = {
   cancelled: LifecycleState.cancelled,
@@ -51,6 +67,7 @@ const StableDiffusionMessage = {
 
 export {
   StableDiffusionEndpoint,
+  StableDiffusionFeature,
   StableDiffusionHttp,
   StableDiffusionJobAction,
   StableDiffusionJobKind,

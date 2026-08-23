@@ -31,16 +31,20 @@ const DocsSecurityScheme = {
 const DocsTag = {
   engines: "Engines",
   health: "Health",
+  images: "Images",
   jobs: "Jobs",
   metrics: "Metrics",
+  models: "Models",
 } as const;
 
 /** What each group covers. */
 const DocsTagDescription = {
   engines: "Inference engines the scheduler can reach.",
   health: "Unauthenticated probes for container runtimes and load balancers.",
+  images: "Uploading the images a generation is conditioned on.",
   jobs: "Submitting, following and cancelling generations.",
   metrics: "Queue and engine counters.",
+  models: "What each model alias can generate, and what it offers to select.",
 } as const;
 
 /** Stable operation identifiers client generators use as method names. */
@@ -52,14 +56,19 @@ const DocsOperationId = {
   healthLive: "healthLive",
   healthReady: "healthReady",
   listEngines: "listEngines",
+  listModels: "listModels",
   metrics: "getMetrics",
+  uploadImage: "uploadImage",
 } as const;
 
 /** Media types the document references. */
 const DocsMediaType = {
   html: "text/html",
   imageAny: "image/*",
+  jpeg: "image/jpeg",
   json: "application/json",
+  png: "image/png",
+  webp: "image/webp",
 } as const;
 
 /** Response status codes described by the document. */
@@ -82,9 +91,12 @@ const DocsSchemaName = {
   error: "PublicError",
   healthLive: "HealthLive",
   healthReady: "HealthReady",
+  inputImage: "InputImage",
   job: "Job",
   jobCreateRequest: "JobCreateRequest",
   metrics: "Metrics",
+  modelList: "ModelList",
+  modelView: "Model",
 } as const;
 
 /** Operation summaries, kept out of the document builder. */
@@ -96,7 +108,9 @@ const DocsSummary = {
   healthLive: "Liveness probe",
   healthReady: "Readiness probe",
   listEngines: "List engine states",
+  listModels: "List available models",
   metrics: "Get platform metrics",
+  uploadImage: "Upload an input image",
 } as const;
 
 /** Operation descriptions explaining the parts a summary cannot carry. */
@@ -110,7 +124,11 @@ const DocsOperation = {
     "the job, whose status may still be running until the engine acknowledges.",
   createJob:
     "Accepts the request into the durable queue and returns immediately. The " +
-    "job starts in the queued status; poll it to follow progress.",
+    "job starts in the queued status; poll it to follow progress. mode " +
+    "decides which image inputs the request carries and defaults to " +
+    "text-to-image; every other conditioning field is an optional modifier " +
+    "that combines with any mode. Anything the target model does not declare " +
+    "in /v1/models is rejected before the job is queued.",
   getJob:
     "Returns the durable job state. resultUrls is populated once the status " +
     "reaches succeeded, and progress is present only while an engine that " +
@@ -128,9 +146,20 @@ const DocsOperation = {
   listEngines:
     "Lists the engines the scheduler can see, with their health and current " +
     "load. Neither prompts nor credentials are exposed.",
+  listModels:
+    "Lists every configured model alias with the capabilities it declares, " +
+    "its dimension bounds, and the LoRAs, samplers, schedulers and upscalers " +
+    "it offers. The selectable lists are empty until an engine serving the " +
+    "alias has answered a capability probe, which available reports.",
   metrics:
     "Returns bounded queue and engine counters. No user content and no " +
     "per-job cardinality, so the response is safe to scrape.",
+  uploadImage:
+    "Stores one image and returns the identifier a generation references. " +
+    "The body is the raw image, not JSON or multipart, and its container is " +
+    "read from the payload rather than trusted from the content type. An " +
+    "upload outlives the jobs that use it and is collected once no unfinished " +
+    "job still references it.",
 } as const;
 
 /** Response descriptions shared by several operations. */
@@ -142,8 +171,10 @@ const DocsResponse = {
   engineList: "Engine states visible to the scheduler.",
   healthLive: "The process is running.",
   healthReady: "Storage is reachable and at least one engine can generate.",
+  imageCreated: "The image was stored.",
   job: "Current durable job state.",
   metrics: "Current queue and engine counters.",
+  modelList: "Every configured model alias and what it currently offers.",
   notFound: "No such job, or no result at that index.",
   result: "The generated image.",
   serviceUnavailable:
@@ -151,12 +182,19 @@ const DocsResponse = {
   tooManyRequests:
     "The caller exceeded its rate limit. Retry after the advertised delay.",
   unauthorized: "The bearer token is missing or invalid.",
+  unreadableImage:
+    "The payload is not a readable PNG, JPEG or WebP, or it exceeds a limit.",
 } as const;
 
 /** Parameter descriptions. */
 const DocsParameter = {
   jobId: "Identifier returned when the job was created.",
   resultIndex: "Zero-based index of the image within the job results.",
+} as const;
+
+/** Description of the raw image body the upload route accepts. */
+const DocsRequestBody = {
+  uploadImage: "Raw PNG, JPEG or WebP bytes.",
 } as const;
 
 /** Field descriptions carried into the generated component schemas. */
@@ -174,11 +212,35 @@ const DocsDescription = {
   errorMessage: "Human-readable summary, never carrying internal details.",
   healthLive: "Liveness probe body.",
   healthReady: "Readiness probe body.",
+  imageCreatedAt: "ISO 8601 instant the image was stored.",
+  imageDigest: "SHA-256 of the stored bytes, in lower-case hexadecimal.",
+  imageHeight: "Height read from the image header, in pixels.",
+  imageId: "Identifier a generation request uses to reference this image.",
+  imageMimeType: "Container detected in the payload, not the declared one.",
+  imageSizeBytes: "Stored size of the image.",
+  imageWidth: "Width read from the image header, in pixels.",
+  inputImage: "One image stored as generation input.",
   job: "Public representation of one generation job.",
   jobError: "Failure that made the job terminal, null until then.",
   jobId: "Durable job identifier.",
   maxConcurrent: "Generations this engine runs in parallel.",
   metrics: "Bounded operational counters.",
+  model: "One model alias and everything it offers to a request.",
+  modelAvailable:
+    "Whether an engine serving this alias has reported its capabilities. " +
+    "While false the selectable lists are empty and a request naming any of " +
+    "them is answered with 503.",
+  modelFeatures:
+    "Capabilities this alias declares. Requesting anything absent here is " +
+    "rejected before the job is queued; text-to-image is always available.",
+  modelId: "Alias a generation request names in its model field.",
+  modelLoras: "LoRAs a request may select by name.",
+  modelMaxHeight: "Largest height this alias accepts, in pixels.",
+  modelMaxWidth: "Largest width this alias accepts, in pixels.",
+  modelOutputFormats: "Formats the engine can encode a result in.",
+  modelSamplers: "Sampling methods a request may select.",
+  modelSchedulers: "Sigma schedules a request may select.",
+  modelUpscalers: "Upscalers a hires pass may select.",
   progress:
     "Sampling progress across the whole job, null until an engine reports it. " +
     "Requires an engine built with the progress patches.",
@@ -225,6 +287,7 @@ export {
   DocsOperation,
   DocsOperationId,
   DocsParameter,
+  DocsRequestBody,
   DocsResponse,
   DocsSchemaName,
   DocsSecurityScheme,

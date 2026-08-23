@@ -2,10 +2,16 @@ import { DispatcherMessage } from "@app/infrastructure/dispatcher/dispatcher.con
 import { createLeaseDeadline } from "@app/infrastructure/dispatcher/dispatcher.helpers";
 import type { DispatcherWorkerDependencies } from "@app/infrastructure/dispatcher/dispatcher.types";
 import { pollRemoteJob } from "@app/infrastructure/dispatcher/stages/dispatcher-poll.service";
+import type { ResolutionError } from "@app/infrastructure/dispatcher/stages/dispatcher-resolution.service";
+import {
+  resolveJobImages,
+  submitGeneration,
+} from "@app/infrastructure/dispatcher/stages/dispatcher-resolution.service";
 import type { PostSubmissionError } from "@app/infrastructure/dispatcher/stages/dispatcher-submission.service";
 import {
   bindOrCancelSubmittedJob,
   handlePostSubmissionFailure,
+  handleResolutionFailure,
   handleSubmissionFailure,
   pollBoundSubmission,
 } from "@app/infrastructure/dispatcher/stages/dispatcher-submission.service";
@@ -32,9 +38,17 @@ const processClaimedJob = (
 ): Effect.Effect<void> => {
   const lifecycle: Effect.Effect<void> = Effect.gen(
     function* processClaimedJobEffect() {
+      const images: Either.Either<
+        Readonly<Record<string, string>>,
+        ResolutionError
+      > = yield* Effect.either(resolveJobImages(job, dependencies));
+      if (Either.isLeft(images)) {
+        yield* handleResolutionFailure(job, images.left, dependencies);
+        return;
+      }
       const submitted: Either.Either<EngineSubmission, EngineGatewayError> =
         yield* Effect.either(
-          dependencies.gateway.submit(reservation.engine, job.request),
+          submitGeneration(job, reservation, images.right, dependencies),
         );
       if (Either.isLeft(submitted)) {
         yield* handleSubmissionFailure(

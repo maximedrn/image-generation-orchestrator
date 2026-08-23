@@ -9,6 +9,7 @@ import {
 import { JobLimitName, JobMessage } from "@app/modules/jobs/job.constants";
 import type { JobCreateRequest } from "@app/modules/jobs/job.types";
 import { computeJobCost } from "@app/modules/jobs/job.utils";
+import { validateFeatures } from "@app/modules/jobs/job-capability.helpers";
 import { Effect, Option } from "effect";
 
 /**
@@ -124,6 +125,39 @@ const validateScalarLimits = (
 };
 
 /**
+ * Validates how many selectable items one request may carry.
+ *
+ * Each entry costs the engine another set of weights to apply or another image
+ * to encode, so the counts are bounded independently of the pixel budget.
+ *
+ * @param {JobCreateRequest} request - Schema-valid request.
+ * @param {PlatformConfig} config - Runtime limits.
+ * @returns {Effect.Effect<void, LimitExceededError>} Count validation effect.
+ */
+const validateCountLimits = (
+  request: JobCreateRequest,
+  config: PlatformConfig,
+): Effect.Effect<void, LimitExceededError> => {
+  if ((request.loras ?? []).length > config.limits.maxLoras) {
+    return Effect.fail(
+      new LimitExceededError({
+        limit: JobLimitName.loras,
+        message: JobMessage.loraCountExceeded,
+      }),
+    );
+  }
+  return (request.referenceImages ?? []).length <=
+    config.limits.maxReferenceImages
+    ? Effect.void
+    : Effect.fail(
+        new LimitExceededError({
+          limit: JobLimitName.referenceImages,
+          message: JobMessage.referenceImagesExceeded,
+        }),
+      );
+};
+
+/**
  * Validates serialized-input and estimated-compute guardrails.
  *
  * @param {JobCreateRequest} request - Schema-valid request.
@@ -164,14 +198,17 @@ const validateJobLimits = (
   config: PlatformConfig,
 ): Effect.Effect<void, InvalidRequestError | LimitExceededError> =>
   validateModel(request, config).pipe(
+    Effect.zipRight(validateFeatures(request, config)),
     Effect.zipRight(validateDimensions(request, config)),
     Effect.zipRight(validateScalarLimits(request, config)),
+    Effect.zipRight(validateCountLimits(request, config)),
     Effect.zipRight(validateCostLimits(request, config)),
   );
 
 export {
   requestSizeBytes,
   validateCostLimits,
+  validateCountLimits,
   validateDimensions,
   validateJobLimits,
   validateModel,

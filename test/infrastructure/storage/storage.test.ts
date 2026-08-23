@@ -11,7 +11,7 @@ import { OutputFormat } from "@app/modules/jobs/job.constants";
 import type { JobResult } from "@app/modules/jobs/job.types";
 import { BunFileSystem } from "@effect/platform-bun";
 import { createPlatformConfigFixture } from "@test/fixtures/platform.fixture";
-import { TestImagePayload } from "@test/fixtures/test.constants";
+import { TestImagePayload, TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect } from "effect";
 
 /** Result returned by the streaming storage integration test. */
@@ -22,7 +22,7 @@ interface StorageTestResult {
 
 describe("result storage", (): void => {
   test("writes atomically and streams the same bytes", async (): Promise<void> => {
-    const root: string = `/tmp/platform-storage-${crypto.randomUUID()}`;
+    const root: string = `${TestTempRoot}/platform-storage-${crypto.randomUUID()}`;
     const config: PlatformConfig = createPlatformConfigFixture(root);
     const effect: Effect.Effect<StorageTestResult, StorageError> = Effect.gen(
       function* storageTestEffect() {
@@ -50,7 +50,7 @@ describe("result storage", (): void => {
   });
 
   test("removes a published result explicitly", async (): Promise<void> => {
-    const root: string = `/tmp/platform-storage-${crypto.randomUUID()}`;
+    const root: string = `${TestTempRoot}/platform-storage-${crypto.randomUUID()}`;
     const config: PlatformConfig = createPlatformConfigFixture(root);
     const effect: Effect.Effect<boolean, StorageError> = Effect.gen(
       function* removeStorageTestEffect() {

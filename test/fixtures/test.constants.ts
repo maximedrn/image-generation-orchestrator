@@ -15,6 +15,22 @@ import { OutputMimeType } from "@app/modules/jobs/job.constants";
  * production vocabulary changes, which a copy in the test tree would hide.
  */
 
+/** Environment variable naming the directory temporary artefacts belong in. */
+const TempDirVariable: string = "TMPDIR";
+
+/**
+ * Directory the suites build their disposable paths under.
+ *
+ * `TMPDIR` rather than a literal `/tmp`: the suites still write somewhere they
+ * are allowed to when the platform or a sandbox places the temporary directory
+ * elsewhere. The trailing separator macOS exports is dropped so callers can
+ * append `/name` without producing a doubled slash.
+ */
+const TestTempRoot: string = (Bun.env[TempDirVariable] ?? "/tmp").replace(
+  /\/+$/,
+  "",
+);
+
 /** HTTP verbs used when injecting requests into the Fastify adapter. */
 const TestHttpMethod = {
   delete: "DELETE",
@@ -27,8 +43,10 @@ const TestRoute = {
   engineCollection: `/${HttpRoute.engineCollection}`,
   healthLive: `/${HttpRoute.healthLive}`,
   healthReady: `/${HttpRoute.healthReady}`,
+  imageCollection: `/${HttpRoute.imageCollection}`,
   jobCollection: `/${HttpRoute.jobCollection}`,
   metrics: `/${HttpRoute.metrics}`,
+  modelCollection: `/${HttpRoute.modelCollection}`,
 } as const;
 
 /** Base64 payloads standing in for generated images. */
@@ -94,4 +112,5 @@ export {
   TestInstant,
   TestRemoteJobId,
   TestRoute,
+  TestTempRoot,
 };

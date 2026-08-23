@@ -23,13 +23,21 @@ import type {
 import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
 import type { Job, JobResult } from "@app/modules/jobs/job.types";
 import {
+  createCapabilitiesFixture,
+  createStubCatalog,
+} from "@test/fixtures/engine.fixture";
+import {
+  createMemoryInputRepository,
+  createMemoryInputStorage,
+} from "@test/fixtures/input.fixture";
+import {
   createJobFixture,
   createPlatformConfigFixture,
   createTestDatabase,
   getFirstEngineFixture,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
-import { TestInstant } from "@test/fixtures/test.constants";
+import { TestInstant, TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Option } from "effect";
 
 /** Database owned by the lease-loss regression test. */
@@ -74,7 +82,7 @@ const createAdapters = (
       return Effect.succeed(impossibleJob);
     },
     capabilities: (): Effect.Effect<EngineCapabilities> =>
-      Effect.succeed({ outputFormats: [], supportsImageGeneration: true }),
+      Effect.succeed(createCapabilitiesFixture()),
     poll: (): Effect.Effect<EngineJob> => Effect.succeed(impossibleJob),
     submit: (): Effect.Effect<EngineSubmission> =>
       Effect.succeed({ id: "unused" }),
@@ -101,8 +109,9 @@ const createAdapters = (
 
 describe("dispatcher recovery lease fencing", (): void => {
   test("does not cancel a durably-bound remote job after lease ownership is lost", async (): Promise<void> => {
-    const config: PlatformConfig =
-      createPlatformConfigFixture("/tmp/lease-loss");
+    const config: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/lease-loss`,
+    );
     database = createTestDatabase();
     const baseRepository: JobRepositoryShape = createJobRepository(
       database.database,
@@ -133,8 +142,11 @@ describe("dispatcher recovery lease fencing", (): void => {
     const cancelCounter: { value: number } = { value: 0 };
     const adapters: LeaseLossAdapters = createAdapters(config, cancelCounter);
     const dependencies: DispatcherWorkerDependencies = {
+      catalog: createStubCatalog(),
       config,
       gateway: adapters.gateway,
+      inputRepository: createMemoryInputRepository().repository,
+      inputs: createMemoryInputStorage(),
       pool: adapters.pool,
       repository,
       storage: adapters.storage,

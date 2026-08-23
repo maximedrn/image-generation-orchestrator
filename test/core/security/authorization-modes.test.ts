@@ -5,12 +5,18 @@ import type { UnauthorizedError } from "@app/core/errors/error.types";
 import type { SecurityServiceShape } from "@app/core/security/security.interface";
 import { createSecurityService } from "@app/core/security/security.service";
 import { createPlatformConfigFixture } from "@test/fixtures/platform.fixture";
-import { TestAuthorization, TestCaller } from "@test/fixtures/test.constants";
+import {
+  TestAuthorization,
+  TestCaller,
+  TestTempRoot,
+} from "@test/fixtures/test.constants";
 import { Effect, Either } from "effect";
 
 describe("bearer authorization modes", (): void => {
   test("accepts every caller when authentication is disabled", async (): Promise<void> => {
-    const base: PlatformConfig = createPlatformConfigFixture("/tmp/auth-none");
+    const base: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/auth-none`,
+    );
     const service: SecurityServiceShape = createSecurityService({
       ...base.security,
       auth: AuthMode.none,
@@ -20,7 +26,9 @@ describe("bearer authorization modes", (): void => {
   });
 
   test("rejects a valid scheme carrying the wrong secret", async (): Promise<void> => {
-    const base: PlatformConfig = createPlatformConfigFixture("/tmp/auth-wrong");
+    const base: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/auth-wrong`,
+    );
     const service: SecurityServiceShape = createSecurityService(base.security);
     const outcome: Either.Either<void, UnauthorizedError> =
       await Effect.runPromise(
@@ -30,7 +38,9 @@ describe("bearer authorization modes", (): void => {
   });
 
   test("accepts the configured secret", async (): Promise<void> => {
-    const base: PlatformConfig = createPlatformConfigFixture("/tmp/auth-ok");
+    const base: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/auth-ok`,
+    );
     const service: SecurityServiceShape = createSecurityService(base.security);
     await Effect.runPromise(service.authorize(TestCaller.bearerHeader));
     expect(true).toBe(true);

@@ -8,12 +8,12 @@ import type {
 } from "@app/core/errors/error.types";
 import type {
   EngineCapabilities,
+  EngineGenerationRequest,
   EngineJob,
   EngineReservation,
   EngineSubmission,
   EngineView,
 } from "@app/infrastructure/engine/engine.types";
-import type { JobCreateRequest } from "@app/modules/jobs/job.types";
 import type { Effect, Option } from "effect";
 
 /** Typed errors produced by a concrete engine network adapter. */
@@ -43,7 +43,7 @@ interface EngineGatewayShape {
   /** Hands one generation to the engine and returns its remote identifier. */
   readonly submit: (
     engine: EngineConfig,
-    request: JobCreateRequest,
+    generation: EngineGenerationRequest,
   ) => Effect.Effect<EngineSubmission, EngineGatewayError>;
 }
 

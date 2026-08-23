@@ -17,24 +17,49 @@ queue:
   maxRunningJobs: 1
   pollIntervalMs: 250
   recoveryIntervalSeconds: 10
+catalog:
+  # How often the cached engine capability catalog is refreshed. Engines start
+  # after the application reports healthy, so the catalog fills in on this
+  # cadence rather than at startup.
+  refreshSeconds: 30
 limits:
   maxBatch: 4
   maxHeight: 2048
+  # One uploaded image. Also the body limit of the upload route, which is
+  # allowed to exceed server.bodyLimitBytes because it carries binary, not JSON.
+  maxImageBytes: 16777216
   maxInputBytes: 65536
+  maxInputPixels: 4194304
   maxJobCost: 134217728
+  maxLoras: 8
   maxPixels: 4194304
+  maxReferenceImages: 4
   maxSteps: 80
   maxWidth: 2048
+# A model alias is one loaded set of weights, not one checkpoint file:
+# sd-server fixes the checkpoint, the ControlNet model, the VAE and the
+# embeddings at launch, so every combination an operator wants to offer is a
+# separate engine process and therefore a separate alias. `features` declares
+# what that engine was launched with; requesting anything it does not list is
+# rejected before the job is queued.
 models:
   default:
     maxHeight: 2048
     maxWidth: 2048
+    features:
+      - "image-to-image"
+      - "inpaint"
+      - "lora"
+      - "hires"
 rateLimit:
   maxRequests: 120
   maxTrackedClients: 10000
   windowSeconds: 60
 storage:
   root: "/var/lib/image-generation-orchestrator"
+  # Uploaded inputs live at least this long. A queued or running job always
+  # keeps the images it references, whatever their age.
+  inputRetentionHours: 24
 engines:
   - id: "primary"
     provider: "stable-diffusion-cpp"
@@ -46,3 +71,17 @@ engines:
     circuitBreaker:
       failureThreshold: 3
       cooldownSeconds: 30
+  # A ControlNet alias is a second engine started with --control-net, pointing
+  # at one of the checkpoints in config/models. Declare one entry per
+  # ControlNet you want to offer, each with its own alias above:
+  #
+  # - id: "depth"
+  #   provider: "stable-diffusion-cpp"
+  #   backend: "cpu"
+  #   url: "http://engine-depth:8080"
+  #   models: ["default-depth"]
+  #   maxConcurrent: 1
+  #   requestTimeoutSeconds: 30
+  #   circuitBreaker:
+  #     failureThreshold: 3
+  #     cooldownSeconds: 30

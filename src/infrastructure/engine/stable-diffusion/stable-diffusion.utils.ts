@@ -1,55 +1,98 @@
 import {
+  EngineFeature,
   EngineJobStatus,
-  EngineNumeric,
 } from "@app/infrastructure/engine/engine.constants";
 import type {
   EngineCapabilities,
+  EngineFeatureValue,
   EngineImageResult,
   EngineImageResultSet,
   EngineJob,
   EngineJobProgress,
   EngineJobStatusValue,
+  EngineLora,
 } from "@app/infrastructure/engine/engine.types";
 import {
+  StableDiffusionFeature,
   StableDiffusionJobKind,
   StableDiffusionJobStatus,
 } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.constants";
 import type {
   StableDiffusionCapabilities,
-  StableDiffusionImageGenerationRequest,
   StableDiffusionImageResult,
   StableDiffusionImageResultSet,
   StableDiffusionJob,
   StableDiffusionJobStatusValue,
+  StableDiffusionLoraEntry,
+  StableDiffusionUpscaler,
 } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.types";
 import { OutputFormat } from "@app/modules/jobs/job.constants";
-import type {
-  JobCreateRequest,
-  OutputFormatValue,
-} from "@app/modules/jobs/job.types";
+import type { OutputFormatValue } from "@app/modules/jobs/job.types";
 import { Option } from "effect";
 
 /**
- * Converts the public platform request to the native stable-diffusion.cpp contract.
+ * Native feature flag to provider-neutral capability.
  *
- * @param {JobCreateRequest} request - Fully validated platform request.
- * @returns {StableDiffusionImageGenerationRequest} Native asynchronous request.
+ * The engine names its flags after the request fields they unlock, so this is
+ * the one place where those two vocabularies are tied together.
  */
-const toStableDiffusionImageGenerationRequest = (
-  request: JobCreateRequest,
-): StableDiffusionImageGenerationRequest => ({
-  batch_count: request.count,
-  height: request.height,
-  negative_prompt: request.negativePrompt ?? "",
-  output_format: request.outputFormat ?? OutputFormat.png,
-  prompt: request.prompt,
-  sample_params: {
-    guidance: { txt_cfg: request.cfgScale },
-    sample_steps: request.steps,
-  },
-  seed: request.seed ?? EngineNumeric.defaultSeed,
-  width: request.width,
-});
+const EngineFeatureByNativeFlag: Readonly<Record<string, EngineFeatureValue>> =
+  {
+    [StableDiffusionFeature.controlImage]: EngineFeature.controlNet,
+    [StableDiffusionFeature.hires]: EngineFeature.hires,
+    [StableDiffusionFeature.initImage]: EngineFeature.imageToImage,
+    [StableDiffusionFeature.ipAdapterImage]: EngineFeature.ipAdapter,
+    [StableDiffusionFeature.lora]: EngineFeature.lora,
+    [StableDiffusionFeature.maskImage]: EngineFeature.inpaint,
+    [StableDiffusionFeature.refImages]: EngineFeature.referenceImages,
+  };
+
+/**
+ * Reads the output formats the engine can produce for an image generation.
+ *
+ * @param {StableDiffusionCapabilities} capabilities - Decoded native payload.
+ * @returns {readonly OutputFormatValue[]} Formats the public contract also has.
+ */
+const toEngineOutputFormats = (
+  capabilities: StableDiffusionCapabilities,
+): readonly OutputFormatValue[] => {
+  const supportedFormats: ReadonlySet<string> = new Set<string>([
+    OutputFormat.jpeg,
+    OutputFormat.png,
+    OutputFormat.webp,
+  ]);
+  return (
+    capabilities.output_formats_by_mode[
+      StableDiffusionJobKind.imageGeneration
+    ] ?? []
+  ).filter((format: string): format is OutputFormatValue =>
+    supportedFormats.has(format),
+  );
+};
+
+/**
+ * Translates the native feature flags of the image mode.
+ *
+ * Unknown flags are dropped rather than surfaced: they name request fields the
+ * platform does not expose, so nothing could ask for them.
+ *
+ * @param {StableDiffusionCapabilities} capabilities - Decoded native payload.
+ * @returns {readonly EngineFeatureValue[]} Provider-neutral capabilities.
+ */
+const toEngineFeatures = (
+  capabilities: StableDiffusionCapabilities,
+): readonly EngineFeatureValue[] =>
+  (
+    capabilities.features_by_mode?.[StableDiffusionJobKind.imageGeneration] ??
+    []
+  ).flatMap((flag: string): readonly EngineFeatureValue[] =>
+    Option.match(Option.fromNullable(EngineFeatureByNativeFlag[flag]), {
+      onNone: (): readonly EngineFeatureValue[] => [],
+      onSome: (feature: EngineFeatureValue): readonly EngineFeatureValue[] => [
+        feature,
+      ],
+    }),
+  );
 
 /**
  * Maps native engine capabilities to the provider-neutral port contract.
@@ -59,27 +102,24 @@ const toStableDiffusionImageGenerationRequest = (
  */
 const toEngineCapabilities = (
   capabilities: StableDiffusionCapabilities,
-): EngineCapabilities => {
-  const supportedFormats: ReadonlySet<string> = new Set<string>([
-    OutputFormat.jpeg,
-    OutputFormat.png,
-    OutputFormat.webp,
-  ]);
-  const nativeOutputFormats: readonly string[] =
-    capabilities.output_formats_by_mode[
-      StableDiffusionJobKind.imageGeneration
-    ] ?? [];
-  const outputFormats: readonly OutputFormatValue[] =
-    nativeOutputFormats.filter((format: string): format is OutputFormatValue =>
-      supportedFormats.has(format),
-    );
-  return {
-    outputFormats,
-    supportsImageGeneration: capabilities.supported_modes.includes(
-      StableDiffusionJobKind.imageGeneration,
-    ),
-  };
-};
+): EngineCapabilities => ({
+  features: toEngineFeatures(capabilities),
+  loras: (capabilities.loras ?? []).map(
+    (lora: StableDiffusionLoraEntry): EngineLora => ({
+      name: lora.name,
+      path: lora.path,
+    }),
+  ),
+  outputFormats: toEngineOutputFormats(capabilities),
+  samplers: capabilities.samplers ?? [],
+  schedulers: capabilities.schedulers ?? [],
+  supportsImageGeneration: capabilities.supported_modes.includes(
+    StableDiffusionJobKind.imageGeneration,
+  ),
+  upscalers: (capabilities.upscalers ?? []).map(
+    (upscaler: StableDiffusionUpscaler): string => upscaler.name,
+  ),
+});
 
 /**
  * Maps one native asynchronous status to the provider-neutral state machine.
@@ -170,11 +210,13 @@ const toEngineJob = (job: StableDiffusionJob): EngineJob => ({
 });
 
 export {
+  EngineFeatureByNativeFlag,
   toEngineCapabilities,
+  toEngineFeatures,
   toEngineImageResult,
   toEngineImageResultSet,
   toEngineJob,
   toEngineJobProgress,
   toEngineJobStatus,
-  toStableDiffusionImageGenerationRequest,
+  toEngineOutputFormats,
 };

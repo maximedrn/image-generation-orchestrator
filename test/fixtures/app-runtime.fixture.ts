@@ -4,7 +4,10 @@ import type {
 } from "@app/core/config/config.types";
 import { createAppRuntime } from "@app/core/runtime/runtime.factory";
 import type { AppRuntime } from "@app/core/runtime/runtime.types";
-import { EngineJobStatus } from "@app/infrastructure/engine/engine.constants";
+import {
+  EngineFeature,
+  EngineJobStatus,
+} from "@app/infrastructure/engine/engine.constants";
 import type {
   EngineGatewayError,
   EngineGatewayShape,
@@ -12,15 +15,21 @@ import type {
 import { EngineGateway } from "@app/infrastructure/engine/engine.service";
 import type {
   EngineCapabilities,
+  EngineFeatureValue,
   EngineJob,
+  EngineLora,
   EngineSubmission,
 } from "@app/infrastructure/engine/engine.types";
 import { OutputFormat } from "@app/modules/jobs/job.constants";
 import type { OutputFormatValue } from "@app/modules/jobs/job.types";
-import { createPlatformConfigFixture } from "@test/fixtures/platform.fixture";
+import {
+  createPlatformConfigFixture,
+  TestIdentifier,
+} from "@test/fixtures/platform.fixture";
 import {
   TestImagePayload,
   TestRemoteJobId,
+  TestTempRoot,
 } from "@test/fixtures/test.constants";
 import { Effect, Layer } from "effect";
 
@@ -29,11 +38,26 @@ const FakeRemoteJobId: string = TestRemoteJobId.endToEnd;
 
 /** Engine behaviour a scenario needs from the fake inference backend. */
 interface EngineBehaviour {
+  /** LoRAs advertised by the capabilities probe. */
+  readonly loras?: readonly EngineLora[];
   /** Formats advertised by the capabilities probe. */
   readonly outputFormats?: readonly OutputFormatValue[];
+  /** Samplers advertised by the capabilities probe. */
+  readonly samplers?: readonly string[];
   /** Whether the engine claims to support image generation at all. */
   readonly supportsImageGeneration?: boolean;
 }
+
+/** Capabilities the fake engine reports unless a scenario narrows them. */
+const FakeEngineFeatures: readonly EngineFeatureValue[] = [
+  EngineFeature.controlNet,
+  EngineFeature.hires,
+  EngineFeature.imageToImage,
+  EngineFeature.inpaint,
+  EngineFeature.ipAdapter,
+  EngineFeature.lora,
+  EngineFeature.referenceImages,
+];
 
 /** One disposable application runtime plus everything a test needs to drive it. */
 interface RuntimeHarness {
@@ -66,8 +90,18 @@ const createFakeGatewayLayer = (
       Effect.succeed({ ...terminalJob, status: EngineJobStatus.cancelled }),
     capabilities: (): Effect.Effect<EngineCapabilities, EngineGatewayError> =>
       Effect.succeed({
+        features: FakeEngineFeatures,
+        loras: behaviour.loras ?? [
+          {
+            name: TestIdentifier.lora,
+            path: "loras/detail-tweaker.safetensors",
+          },
+        ],
         outputFormats: [...(behaviour.outputFormats ?? [OutputFormat.png])],
+        samplers: behaviour.samplers ?? [],
+        schedulers: [],
         supportsImageGeneration: behaviour.supportsImageGeneration ?? true,
+        upscalers: [],
       }),
     poll: (): Effect.Effect<EngineJob, EngineGatewayError> =>
       Effect.succeed(terminalJob),
@@ -94,7 +128,7 @@ interface RuntimeOptions {
  * @returns {RuntimeHarness} Runtime plus its disposal hook.
  */
 const createRuntimeHarness = (options: RuntimeOptions = {}): RuntimeHarness => {
-  const storageRoot: string = `/tmp/platform-e2e-${crypto.randomUUID()}`;
+  const storageRoot: string = `${TestTempRoot}/platform-e2e-${crypto.randomUUID()}`;
   const base: PlatformConfig = createPlatformConfigFixture(storageRoot);
   const engines: readonly EngineConfig[] = base.engines;
   const config: PlatformConfig = {
@@ -119,4 +153,9 @@ const createRuntimeHarness = (options: RuntimeOptions = {}): RuntimeHarness => {
 };
 
 export type { EngineBehaviour, RuntimeHarness };
-export { createFakeGatewayLayer, createRuntimeHarness, FakeRemoteJobId };
+export {
+  createFakeGatewayLayer,
+  createRuntimeHarness,
+  FakeEngineFeatures,
+  FakeRemoteJobId,
+};

@@ -9,7 +9,7 @@ import { ErrorTag } from "@app/core/errors/error.constants";
 import type { ConfigError } from "@app/core/errors/error.types";
 import { BunFileSystem } from "@effect/platform-bun";
 import { createPlatformConfigFixture } from "@test/fixtures/platform.fixture";
-import { TestCaller } from "@test/fixtures/test.constants";
+import { TestCaller, TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Either, Option } from "effect";
 
 /** Environment variable names driven by these tests. */
@@ -38,7 +38,7 @@ const secretEnvironment = (): Record<string, string> => {
  * @returns {Promise<string>} Absolute path of the written file.
  */
 const writeTemporary = async (contents: string): Promise<string> => {
-  const path: string = `/tmp/platform-cfg-${crypto.randomUUID()}.yaml`;
+  const path: string = `${TestTempRoot}/platform-cfg-${crypto.randomUUID()}.yaml`;
   await Bun.write(path, contents);
   TemporaryPaths.push(path);
   return path;
@@ -70,7 +70,7 @@ afterEach(async (): Promise<void> => {
 describe("configuration loading failures", (): void => {
   test("reports an unreadable configuration file", async (): Promise<void> => {
     const outcome: Either.Either<PlatformConfig, ConfigError> = await load(
-      "/tmp/definitely-absent-platform.yaml",
+      `${TestTempRoot}/definitely-absent-platform.yaml`,
     );
     expect(Either.isLeft(outcome)).toBe(true);
     if (Either.isLeft(outcome)) {
@@ -93,7 +93,9 @@ describe("configuration loading failures", (): void => {
   });
 
   test("rejects an engine whose url is not parseable", async (): Promise<void> => {
-    const base: PlatformConfig = createPlatformConfigFixture("/tmp/cfg-url");
+    const base: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/cfg-url`,
+    );
     const outcome: Either.Either<void, ConfigError> = await Effect.runPromise(
       Effect.either(
         validatePlatformConfig({
@@ -111,7 +113,9 @@ describe("configuration loading failures", (): void => {
   });
 
   test("rejects an engine url whose protocol is not http", async (): Promise<void> => {
-    const base: PlatformConfig = createPlatformConfigFixture("/tmp/cfg-proto");
+    const base: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/cfg-proto`,
+    );
     const outcome: Either.Either<void, ConfigError> = await Effect.runPromise(
       Effect.either(
         validatePlatformConfig({
@@ -129,7 +133,9 @@ describe("configuration loading failures", (): void => {
   });
 
   test("rejects a configuration declaring no engine at all", async (): Promise<void> => {
-    const base: PlatformConfig = createPlatformConfigFixture("/tmp/cfg-empty");
+    const base: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/cfg-empty`,
+    );
     const outcome: Either.Either<void, ConfigError> = await Effect.runPromise(
       Effect.either(validatePlatformConfig({ ...base, engines: [] })),
     );
@@ -137,7 +143,9 @@ describe("configuration loading failures", (): void => {
   });
 
   test("rejects a registered model no engine can schedule", async (): Promise<void> => {
-    const base: PlatformConfig = createPlatformConfigFixture("/tmp/cfg-orphan");
+    const base: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/cfg-orphan`,
+    );
     const outcome: Either.Either<void, ConfigError> = await Effect.runPromise(
       Effect.either(
         validatePlatformConfig({
@@ -152,7 +160,9 @@ describe("configuration loading failures", (): void => {
   });
 
   test("rejects two engines sharing one identifier", async (): Promise<void> => {
-    const base: PlatformConfig = createPlatformConfigFixture("/tmp/cfg-dup");
+    const base: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/cfg-dup`,
+    );
     const engineOption: Option.Option<EngineConfig> = Option.fromNullable(
       base.engines[0],
     );

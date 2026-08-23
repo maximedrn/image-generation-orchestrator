@@ -2,6 +2,7 @@ import { ConfigService } from "@app/core/config/config.service";
 import type { DatabaseError } from "@app/core/errors/error.types";
 import { EffectConcurrency } from "@app/core/runtime/runtime.constants";
 import { ServiceTag } from "@app/core/runtime/service.constants";
+import { InputRepository } from "@app/infrastructure/database/repository/input-repository.service";
 import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
 import {
   DispatcherMessage,
@@ -14,10 +15,13 @@ import {
   type DispatcherRecoveryScopeValue,
   recoverRunningJobs,
 } from "@app/infrastructure/dispatcher/stages/dispatcher-recovery.service";
+import { safeCollectExpiredInputs } from "@app/infrastructure/dispatcher/stages/dispatcher-retention.service";
 import { processClaimedJob } from "@app/infrastructure/dispatcher/stages/dispatcher-worker.service";
+import { EngineCatalog } from "@app/infrastructure/engine/catalog/engine-catalog.service";
 import { EngineGateway } from "@app/infrastructure/engine/engine.service";
 import type { EngineReservation } from "@app/infrastructure/engine/engine.types";
 import { EnginePool } from "@app/infrastructure/engine/pool/engine-pool.service";
+import { InputStorage } from "@app/infrastructure/storage/input-storage.service";
 import { ResultStorage } from "@app/infrastructure/storage/storage.service";
 import type { Job, QueuedJobHead } from "@app/modules/jobs/job.types";
 import { Duration, Effect, Option, Schedule } from "effect";
@@ -130,13 +134,24 @@ const createDispatcher = (
       ),
     ),
   );
+  // Retention rides the recovery cadence rather than a setting of its own: both
+  // are housekeeping passes whose only requirement is that they run regularly.
+  const retentionLoop: Effect.Effect<number> = safeCollectExpiredInputs(
+    dependencies,
+  ).pipe(
+    Effect.repeat(
+      Schedule.spaced(
+        Duration.seconds(dependencies.config.queue.recoveryIntervalSeconds),
+      ),
+    ),
+  );
   return {
     run: safeRecoverRunningJobs(
       dependencies,
       DispatcherRecoveryScope.allRunning,
     ).pipe(
       Effect.zipRight(
-        Effect.all([dispatchLoop, recoveryLoop], {
+        Effect.all([dispatchLoop, recoveryLoop, retentionLoop], {
           concurrency: EffectConcurrency.unbounded,
           discard: true,
         }),
@@ -149,8 +164,11 @@ const createDispatcher = (
 class Dispatcher extends Effect.Service<Dispatcher>()(ServiceTag.dispatcher, {
   scoped: Effect.gen(function* dispatcherService() {
     const dependencies: DispatcherWorkerDependencies = {
+      catalog: yield* EngineCatalog,
       config: yield* ConfigService,
       gateway: yield* EngineGateway,
+      inputRepository: yield* InputRepository,
+      inputs: yield* InputStorage,
       pool: yield* EnginePool,
       repository: yield* JobRepository,
       storage: yield* ResultStorage,

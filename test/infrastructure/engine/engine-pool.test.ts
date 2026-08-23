@@ -11,6 +11,7 @@ import {
   createPlatformConfigFixture,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
+import { TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Option, Ref } from "effect";
 
 /** Result of one scheduler reserve/release lifecycle. */
@@ -69,7 +70,7 @@ const reserveAfterCircuitOpen = (
 describe("engine pool", (): void => {
   test("reserves capacity and releases the same slot", async (): Promise<void> => {
     const config: PlatformConfig = createPlatformConfigFixture(
-      "/tmp/engine-pool-test",
+      `${TestTempRoot}/engine-pool-test`,
     );
     const result: ReservationLifecycleResult = await Effect.runPromise(
       runReservationLifecycle(config),
@@ -81,7 +82,7 @@ describe("engine pool", (): void => {
 
   test("opens the circuit after the configured failure threshold", async (): Promise<void> => {
     const config: PlatformConfig = createPlatformConfigFixture(
-      "/tmp/engine-pool-circuit",
+      `${TestTempRoot}/engine-pool-circuit`,
     );
     const result: Option.Option<EngineReservation> = await Effect.runPromise(
       reserveAfterCircuitOpen(config),

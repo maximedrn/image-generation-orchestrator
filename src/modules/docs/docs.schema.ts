@@ -1,6 +1,7 @@
 import {
   EngineBackend,
   EngineProvider,
+  ModelFeature,
 } from "@app/core/config/config.constants";
 import type {
   HealthLiveResponse,
@@ -12,6 +13,8 @@ import { EngineHealth } from "@app/infrastructure/engine/engine.constants";
 import type { EngineView } from "@app/infrastructure/engine/engine.types";
 import { DocsDescription } from "@app/modules/docs/docs.constants";
 import { HealthStatus } from "@app/modules/health/health.constants";
+import type { InputImageResponse } from "@app/modules/images/image.types";
+import { OutputFormat } from "@app/modules/jobs/job.constants";
 import {
   JobCreateRequestSchema,
   JobStatusSchema,
@@ -21,6 +24,7 @@ import type {
   JobResponse,
   JobResponseError,
 } from "@app/modules/jobs/job.types";
+import type { ModelLora, ModelView } from "@app/modules/models/model.types";
 import { Schema } from "effect";
 
 /**
@@ -126,6 +130,79 @@ const HealthReadyResponseSchema: Schema.Schema<HealthReadyResponse> =
     status: Schema.Literal(HealthStatus.ready),
   }).annotations({ description: DocsDescription.healthReady });
 
+/** One image stored as generation input. */
+const InputImageResponseSchema: Schema.Schema<InputImageResponse> =
+  Schema.Struct({
+    createdAt: Schema.String.annotations({
+      description: DocsDescription.imageCreatedAt,
+    }),
+    height: Schema.Number.annotations({
+      description: DocsDescription.imageHeight,
+    }),
+    id: Schema.String.annotations({ description: DocsDescription.imageId }),
+    mimeType: Schema.String.annotations({
+      description: DocsDescription.imageMimeType,
+    }),
+    sha256: Schema.String.annotations({
+      description: DocsDescription.imageDigest,
+    }),
+    sizeBytes: Schema.Number.annotations({
+      description: DocsDescription.imageSizeBytes,
+    }),
+    width: Schema.Number.annotations({
+      description: DocsDescription.imageWidth,
+    }),
+  }).annotations({ description: DocsDescription.inputImage });
+
+/** One LoRA a model offers, named as a request must select it. */
+const ModelLoraSchema: Schema.Schema<ModelLora> = Schema.Struct({
+  name: Schema.String,
+});
+
+/** Everything a client needs to compose a request against one model alias. */
+const ModelViewSchema: Schema.Schema<ModelView> = Schema.Struct({
+  available: Schema.Boolean.annotations({
+    description: DocsDescription.modelAvailable,
+  }),
+  features: Schema.Array(
+    Schema.Literal(
+      ModelFeature.controlNet,
+      ModelFeature.hires,
+      ModelFeature.imageToImage,
+      ModelFeature.inpaint,
+      ModelFeature.ipAdapter,
+      ModelFeature.lora,
+      ModelFeature.referenceImages,
+    ),
+  ).annotations({ description: DocsDescription.modelFeatures }),
+  id: Schema.String.annotations({ description: DocsDescription.modelId }),
+  loras: Schema.Array(ModelLoraSchema).annotations({
+    description: DocsDescription.modelLoras,
+  }),
+  maxHeight: Schema.Number.annotations({
+    description: DocsDescription.modelMaxHeight,
+  }),
+  maxWidth: Schema.Number.annotations({
+    description: DocsDescription.modelMaxWidth,
+  }),
+  outputFormats: Schema.Array(
+    Schema.Literal(OutputFormat.jpeg, OutputFormat.png, OutputFormat.webp),
+  ).annotations({ description: DocsDescription.modelOutputFormats }),
+  samplers: Schema.Array(Schema.String).annotations({
+    description: DocsDescription.modelSamplers,
+  }),
+  schedulers: Schema.Array(Schema.String).annotations({
+    description: DocsDescription.modelSchedulers,
+  }),
+  upscalers: Schema.Array(Schema.String).annotations({
+    description: DocsDescription.modelUpscalers,
+  }),
+}).annotations({ description: DocsDescription.model });
+
+/** Catalog returned by the model route. */
+const ModelListSchema: Schema.Schema<readonly ModelView[]> =
+  Schema.Array(ModelViewSchema);
+
 /** Uniform error body returned by every failing route. */
 const PublicErrorResponseSchema: Schema.Schema<PublicErrorResponse> =
   Schema.Struct({
@@ -146,9 +223,13 @@ export {
   EngineViewSchema,
   HealthLiveResponseSchema,
   HealthReadyResponseSchema,
+  InputImageResponseSchema,
   JobProgressSchema,
   JobResponseErrorSchema,
   JobResponseSchema,
   MetricsResponseSchema,
+  ModelListSchema,
+  ModelLoraSchema,
+  ModelViewSchema,
   PublicErrorResponseSchema,
 };

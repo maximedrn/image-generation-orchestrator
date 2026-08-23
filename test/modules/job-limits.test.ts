@@ -17,7 +17,7 @@ import { validateJobLimits } from "@app/modules/jobs/job.helpers";
 import { toJobResponse } from "@app/modules/jobs/job.service";
 import type {
   Job,
-  JobCreateRequest,
+  JobCommonRequest,
   JobResponse,
   JobResult,
 } from "@app/modules/jobs/job.types";
@@ -27,25 +27,30 @@ import {
   JobRequestFixture,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
-import { TestArtefact, TestInstant } from "@test/fixtures/test.constants";
+import {
+  TestArtefact,
+  TestInstant,
+  TestTempRoot,
+} from "@test/fixtures/test.constants";
 import { Effect, Either } from "effect";
 
 /** Job identifier reused by the public representation assertions. */
 const SampleJobId: string = "job-1";
 
 /** Configuration shared by every guardrail assertion. */
-const LimitsConfig: PlatformConfig =
-  createPlatformConfigFixture("/tmp/job-limits");
+const LimitsConfig: PlatformConfig = createPlatformConfigFixture(
+  `${TestTempRoot}/job-limits`,
+);
 
 /**
  * Validates one request and materializes the typed guardrail failure.
  *
- * @param {Partial<JobCreateRequest>} overrides - Fields replacing the fixture.
+ * @param {Partial<JobCommonRequest>} overrides - Fields replacing the fixture.
  * @param {PlatformConfig} config - Runtime guardrails.
  * @returns {Promise<Either.Either<void, InvalidRequestError | LimitExceededError>>} Outcome.
  */
 const validate = (
-  overrides: Partial<JobCreateRequest>,
+  overrides: Partial<JobCommonRequest>,
   config: PlatformConfig = LimitsConfig,
 ): Promise<Either.Either<void, InvalidRequestError | LimitExceededError>> =>
   Effect.runPromise(
@@ -121,6 +126,43 @@ describe("job admission guardrails", (): void => {
     );
   });
 
+  test("rejects more loras than the deployment applies", async (): Promise<void> => {
+    const tightLoras: PlatformConfig = {
+      ...LimitsConfig,
+      limits: { ...LimitsConfig.limits, maxLoras: 1 },
+    };
+    const selection: Partial<JobCommonRequest> = {
+      loras: [
+        { name: "first", weight: 1 },
+        { name: "second", weight: 1 },
+      ],
+    };
+    expect(rejectedLimit(await validate(selection, tightLoras))).toBe(
+      JobLimitName.loras,
+    );
+  });
+
+  test("rejects more reference images than the deployment encodes", async (): Promise<void> => {
+    const tightReferences: PlatformConfig = {
+      ...LimitsConfig,
+      limits: { ...LimitsConfig.limits, maxReferenceImages: 1 },
+    };
+    const selection: Partial<JobCommonRequest> = {
+      referenceImages: [{ imageId: "img_1" }, { imageId: "img_2" }],
+    };
+    expect(rejectedLimit(await validate(selection, tightReferences))).toBe(
+      JobLimitName.referenceImages,
+    );
+  });
+
+  test("accepts counts sitting exactly on the configured bounds", async (): Promise<void> => {
+    const selection: Partial<JobCommonRequest> = {
+      loras: [{ name: "first", weight: 1 }],
+      referenceImages: [{ imageId: "img_1" }],
+    };
+    expect(rejectedLimit(await validate(selection))).toBe("accepted");
+  });
+
   test("rejects a serialized request above the input budget", async (): Promise<void> => {
     expect(rejectedLimit(await validate({ prompt: "x".repeat(70_000) }))).toBe(
       JobLimitName.inputBytes,
@@ -156,7 +198,7 @@ describe("public job representation", (): void => {
         index: 0,
         jobId: SampleJobId,
         mimeType: TestArtefact.pngMimeType,
-        path: "/tmp/job-1-0.png",
+        path: `${TestTempRoot}/job-1-0.png`,
         sha256: TestArtefact.digest,
         sizeBytes: 2,
       },

@@ -10,12 +10,14 @@ import {
 import { FetchHttpClient } from "@effect/platform";
 import { BunFileSystem } from "@effect/platform-bun";
 import { createPlatformConfigFixture } from "@test/fixtures/platform.fixture";
+import { TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Either, Layer } from "effect";
 
 describe("model provisioning wiring", (): void => {
   test("reports a model directory it cannot create", async (): Promise<void> => {
-    const base: PlatformConfig =
-      createPlatformConfigFixture("/tmp/models-deny");
+    const base: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/models-deny`,
+    );
     const config: PlatformConfig = {
       ...base,
       modelSource: {

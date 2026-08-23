@@ -12,18 +12,21 @@ import type {
 } from "@app/infrastructure/engine/engine.interface";
 import type {
   EngineCapabilities,
+  EngineGenerationRequest,
   EngineJob,
   EngineSubmission,
 } from "@app/infrastructure/engine/engine.types";
 import { StableDiffusionJobAction } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.constants";
 import { stableDiffusionJobPath } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.service";
-import type { JobCreateRequest } from "@app/modules/jobs/job.types";
+import {
+  createCapabilitiesFixture,
+  createGenerationFixture,
+} from "@test/fixtures/engine.fixture";
 import {
   createPlatformConfigFixture,
   getFirstEngineFixture,
-  JobRequestFixture,
 } from "@test/fixtures/platform.fixture";
-import { TestRemoteJobId } from "@test/fixtures/test.constants";
+import { TestRemoteJobId, TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Either } from "effect";
 
 /** Deterministic provider-neutral gateway used to test adapter routing. */
@@ -39,7 +42,7 @@ const FakeGateway: EngineGatewayShape = {
       status: EngineJobStatus.cancelled,
     }),
   capabilities: (_engine: EngineConfig): Effect.Effect<EngineCapabilities> =>
-    Effect.succeed({ outputFormats: [], supportsImageGeneration: true }),
+    Effect.succeed(createCapabilitiesFixture()),
   poll: (
     _engine: EngineConfig,
     remoteJobId: string,
@@ -52,7 +55,7 @@ const FakeGateway: EngineGatewayShape = {
     }),
   submit: (
     _engine: EngineConfig,
-    _request: JobCreateRequest,
+    _generation: EngineGenerationRequest,
   ): Effect.Effect<EngineSubmission> =>
     Effect.succeed({ id: TestRemoteJobId.router }),
 };
@@ -66,27 +69,28 @@ describe("engine gateway router", (): void => {
     expect(path).toBe("/sdcpp/v1/jobs/job%2Fwith%20space/cancel");
   });
   test("routes an engine to its registered provider adapter", async (): Promise<void> => {
-    const config: PlatformConfig =
-      createPlatformConfigFixture("/tmp/engine-router");
+    const config: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/engine-router`,
+    );
     const engine: EngineConfig = getFirstEngineFixture(config);
     const gateway: EngineGatewayShape = createEngineGatewayRouter({
       [engine.provider]: FakeGateway,
     });
     const submission: EngineSubmission = await Effect.runPromise(
-      gateway.submit(engine, JobRequestFixture),
+      gateway.submit(engine, createGenerationFixture()),
     );
     expect(submission.id).toBe(TestRemoteJobId.router);
   });
 
   test("fails explicitly when no adapter is registered", async (): Promise<void> => {
     const config: PlatformConfig = createPlatformConfigFixture(
-      "/tmp/engine-router-missing",
+      `${TestTempRoot}/engine-router-missing`,
     );
     const engine: EngineConfig = getFirstEngineFixture(config);
     const gateway: EngineGatewayShape = createEngineGatewayRouter({});
     const result: Either.Either<EngineSubmission, EngineGatewayError> =
       await Effect.runPromise(
-        Effect.either(gateway.submit(engine, JobRequestFixture)),
+        Effect.either(gateway.submit(engine, createGenerationFixture())),
       );
     expect(Either.isLeft(result)).toBe(true);
     if (Either.isLeft(result)) {

@@ -9,7 +9,7 @@ import {
 import { resultPath, resultUrl } from "@app/core/http/http-url.helpers";
 import { ServiceTag } from "@app/core/runtime/service.constants";
 import { RateLimiter } from "@app/core/security/rate-limit.service";
-import type { RateLimiterShape } from "@app/core/security/security.interface";
+import { InputRepository } from "@app/infrastructure/database/repository/input-repository.service";
 import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
 import {
   JobAdmission,
@@ -21,6 +21,7 @@ import { createQueuedJob } from "@app/modules/jobs/job.factory";
 import { validateJobLimits } from "@app/modules/jobs/job.helpers";
 import type {
   JobRepositoryShape,
+  JobServiceDependencies,
   JobServiceError,
   JobServiceShape,
 } from "@app/modules/jobs/job.interface";
@@ -31,6 +32,11 @@ import type {
   JobResponse,
   JobResult,
 } from "@app/modules/jobs/job.types";
+import { referencedImageIds } from "@app/modules/jobs/job.utils";
+import { validateImages } from "@app/modules/jobs/job-image.helpers";
+import { validateSelections } from "@app/modules/jobs/job-selection.helpers";
+import { ModelService } from "@app/modules/models/model.service";
+import type { ModelView } from "@app/modules/models/model.types";
 import { Duration, Effect, Option } from "effect";
 
 /**
@@ -189,43 +195,86 @@ const getJobResult = (
   );
 
 /**
+ * Applies every admission check a request has to pass before it is queued.
+ *
+ * @param {JobServiceDependencies} dependencies - Resolved service dependencies.
+ * @param {JobCreateRequest} request - Request decoded by the transport boundary.
+ * @returns {Effect.Effect<void, JobServiceError>} Validation effect.
+ */
+const validateJobRequest = (
+  dependencies: JobServiceDependencies,
+  request: JobCreateRequest,
+): Effect.Effect<void, JobServiceError> =>
+  validateJobLimits(request, dependencies.config).pipe(
+    Effect.zipRight(dependencies.models.list()),
+    Effect.flatMap(
+      (models: readonly ModelView[]): Effect.Effect<void, JobServiceError> =>
+        Option.match(
+          Option.fromNullable(
+            models.find(
+              (model: ModelView): boolean => model.id === request.model,
+            ),
+          ),
+          {
+            onNone: (): Effect.Effect<void, JobServiceError> => Effect.void,
+            onSome: (model: ModelView): Effect.Effect<void, JobServiceError> =>
+              validateSelections(request, model),
+          },
+        ),
+    ),
+    Effect.zipRight(validateImages(dependencies.inputs, request)),
+    Effect.asVoid,
+  );
+
+/**
+ * Records the queue rejection a caller can retry, with a bounded delay.
+ *
+ * @param {PlatformConfig} config - Runtime queue configuration.
+ * @returns {QueueFullError} Rejection carrying its retry delay.
+ */
+const queueFull = (config: PlatformConfig): QueueFullError =>
+  new QueueFullError({
+    message: JobMessage.queueFull,
+    retryAfterSeconds: Math.max(
+      JobAdmission.minimumRetryAfterSeconds,
+      Math.ceil(
+        Duration.toSeconds(Duration.millis(config.queue.pollIntervalMs)),
+      ),
+    ),
+  });
+
+/**
  * Decodes, validates, rate-limits and durably admits one generation request.
  *
- * @param {PlatformConfig} config - Runtime guardrails.
- * @param {JobRepositoryShape} repository - Persistence adapter.
- * @param {RateLimiterShape} rateLimiter - Admission rate limiter.
+ * The images a job references are linked to it as soon as it is admitted, so
+ * retention keeps them for as long as the job may still need them and the
+ * dispatcher can find them without re-reading the request.
+ *
+ * @param {JobServiceDependencies} dependencies - Resolved service dependencies.
  * @param {JobCreateRequest} request - Request decoded by the transport boundary.
  * @param {string} clientKey - Rate-limit key.
  * @returns {Effect.Effect<JobResponse, JobServiceError>} Accepted job response.
  */
 const submitJob = (
-  config: PlatformConfig,
-  repository: JobRepositoryShape,
-  rateLimiter: RateLimiterShape,
+  dependencies: JobServiceDependencies,
   request: JobCreateRequest,
   clientKey: string,
 ): Effect.Effect<JobResponse, JobServiceError> =>
   Effect.gen(function* submitJobEffect() {
-    yield* rateLimiter.consume(clientKey);
-    yield* validateJobLimits(request, config);
+    yield* dependencies.rateLimiter.consume(clientKey);
+    yield* validateJobRequest(dependencies, request);
     const job: Job = yield* createQueuedJob(request);
-    const accepted: boolean = yield* repository.createIfCapacity(
+    // Linked before the job exists, not after: the reverse order would let a
+    // crash in between queue a job whose images resolve to nothing, and it
+    // would be sampled without them. A link the queue then refuses is instead
+    // an unreferenced row, which retention removes with the image it names.
+    yield* dependencies.inputs.linkJob(job.id, referencedImageIds(request));
+    const accepted: boolean = yield* dependencies.repository.createIfCapacity(
       job,
-      config.queue.maxQueuedJobs,
+      dependencies.config.queue.maxQueuedJobs,
     );
     if (!accepted) {
-      const retryAfterSeconds: number = Math.max(
-        JobAdmission.minimumRetryAfterSeconds,
-        Math.ceil(
-          Duration.toSeconds(Duration.millis(config.queue.pollIntervalMs)),
-        ),
-      );
-      return yield* Effect.fail(
-        new QueueFullError({
-          message: JobMessage.queueFull,
-          retryAfterSeconds,
-        }),
-      );
+      return yield* Effect.fail(queueFull(dependencies.config));
     }
     return toJobResponse(job, []);
   });
@@ -233,43 +282,40 @@ const submitJob = (
 /**
  * Builds the job application service from explicit Effect dependencies.
  *
- * @param {PlatformConfig} config - Resolved application configuration.
- * @param {JobRepositoryShape} repository - Durable persistence port.
- * @param {RateLimiterShape} rateLimiter - Bounded local rate limiter.
+ * @param {JobServiceDependencies} dependencies - Resolved service dependencies.
  * @returns {JobServiceShape} Application service implementation.
  */
 const createJobService = (
-  config: PlatformConfig,
-  repository: JobRepositoryShape,
-  rateLimiter: RateLimiterShape,
+  dependencies: JobServiceDependencies,
 ): JobServiceShape => ({
   cancel: (id: string): Effect.Effect<JobResponse, JobServiceError> =>
-    cancelJob(repository, id),
+    cancelJob(dependencies.repository, id),
   get: (id: string): Effect.Effect<JobResponse, JobServiceError> =>
-    getJobResponse(repository, id),
+    getJobResponse(dependencies.repository, id),
   getResult: (
     id: string,
     index: number,
   ): Effect.Effect<JobResult, DatabaseError | JobNotFoundError> =>
-    getJobResult(repository, id, index),
+    getJobResult(dependencies.repository, id, index),
   submit: (
     request: JobCreateRequest,
     clientKey: string,
   ): Effect.Effect<JobResponse, JobServiceError> =>
-    submitJob(config, repository, rateLimiter, request, clientKey),
+    submitJob(dependencies, request, clientKey),
 });
 
 /** Public job use cases shared by every HTTP adapter. */
 class JobService extends Effect.Service<JobService>()(ServiceTag.jobService, {
-  effect: Effect.all([ConfigService, JobRepository, RateLimiter]).pipe(
-    Effect.map(
-      ([config, repository, rateLimiter]: readonly [
-        PlatformConfig,
-        JobRepositoryShape,
-        RateLimiterShape,
-      ]): JobServiceShape => createJobService(config, repository, rateLimiter),
-    ),
-  ),
+  effect: Effect.gen(function* jobServiceEffect() {
+    const dependencies: JobServiceDependencies = {
+      config: yield* ConfigService,
+      inputs: yield* InputRepository,
+      models: yield* ModelService,
+      rateLimiter: yield* RateLimiter,
+      repository: yield* JobRepository,
+    };
+    return createJobService(dependencies);
+  }),
 }) {}
 
 export {
@@ -278,8 +324,10 @@ export {
   getJobResponse,
   getJobResult,
   JobService,
+  queueFull,
   requireJob,
   submitJob,
   toJobProgress,
   toJobResponse,
+  validateJobRequest,
 };

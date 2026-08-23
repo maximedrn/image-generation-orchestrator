@@ -21,7 +21,7 @@ import {
   createPlatformConfigFixture,
   getFirstEngineFixture,
 } from "@test/fixtures/platform.fixture";
-import { TestCaller } from "@test/fixtures/test.constants";
+import { TestCaller, TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Exit } from "effect";
 
 /** Environment values exercised by the overlay tests. */
@@ -34,7 +34,7 @@ const TestEnvironment = {
 } as const;
 
 /** Value reused across this suite. */
-const TestStorageRoot: string = "/tmp/config-test";
+const TestStorageRoot: string = `${TestTempRoot}/config-test`;
 
 /** Test-only configuration secret that must never be logged. */
 const TestApiKey: string = "resolved-secret";
@@ -65,7 +65,7 @@ const validationFails = async (
  * @returns {Promise<string>} Temporary configuration file path.
  */
 const writeTemporaryConfig = async (): Promise<string> => {
-  const path: string = `/tmp/platform-config-${crypto.randomUUID()}.yaml`;
+  const path: string = `${TestTempRoot}/platform-config-${crypto.randomUUID()}.yaml`;
   await Bun.write(path, await Bun.file(ConfigDefaults.path).text());
   return path;
 };
@@ -160,7 +160,7 @@ describe("configuration invariants", (): void => {
       ...config,
       models: {
         ...config.models,
-        [UnassignedModel]: { maxHeight: 512, maxWidth: 512 },
+        [UnassignedModel]: { features: [], maxHeight: 512, maxWidth: 512 },
       },
     };
     expect(await validationFails(validateModelAssignments(invalidConfig))).toBe(

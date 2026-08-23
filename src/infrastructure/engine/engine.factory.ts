@@ -10,10 +10,10 @@ import type {
 } from "@app/infrastructure/engine/engine.interface";
 import type {
   EngineCapabilities,
+  EngineGenerationRequest,
   EngineJob,
   EngineSubmission,
 } from "@app/infrastructure/engine/engine.types";
-import type { JobCreateRequest } from "@app/modules/jobs/job.types";
 import { Effect, Option } from "effect";
 
 /** Registry of concrete inference adapters keyed by provider identifier. */
@@ -92,14 +92,14 @@ const createEngineGatewayRouter = (
     ),
   submit: (
     engine: EngineConfig,
-    request: JobCreateRequest,
+    generation: EngineGenerationRequest,
   ): Effect.Effect<EngineSubmission, EngineGatewayError> =>
     resolveEngineAdapter(registry, engine).pipe(
       Effect.flatMap(
         (
           adapter: EngineGatewayShape,
         ): Effect.Effect<EngineSubmission, EngineGatewayError> =>
-          adapter.submit(engine, request),
+          adapter.submit(engine, generation),
       ),
     ),
 });

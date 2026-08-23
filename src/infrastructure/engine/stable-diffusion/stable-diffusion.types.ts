@@ -7,27 +7,91 @@ import { OutputFormat } from "@app/modules/jobs/job.constants";
 import type { OutputFormatValue } from "@app/modules/jobs/job.types";
 import { Schema } from "effect";
 
-/** Native stable-diffusion.cpp image generation request subset used by the adapter. */
+/** One native LoRA entry, referenced by the path the engine resolves. */
+interface StableDiffusionLora {
+  readonly multiplier: number;
+  readonly path: string;
+}
+
+/** Native classifier-free guidance scales. */
+interface StableDiffusionGuidance {
+  readonly distilled_guidance?: number;
+  readonly img_cfg?: number;
+  readonly txt_cfg: number;
+}
+
+/** Native sampling parameters, everything beyond the step count optional. */
+interface StableDiffusionSampleParams {
+  readonly eta?: number;
+  readonly guidance: StableDiffusionGuidance;
+  readonly sample_method?: string;
+  readonly sample_steps: number;
+  readonly scheduler?: string;
+}
+
+/** Native second sampling pass run at a larger resolution. */
+interface StableDiffusionHires {
+  readonly denoising_strength?: number;
+  readonly enabled: boolean;
+  readonly scale?: number;
+  readonly steps?: number;
+  readonly upscaler?: string;
+}
+
+/**
+ * Native stable-diffusion.cpp image generation request used by the adapter.
+ *
+ * Every optional field is omitted rather than sent empty when the caller did
+ * not ask for it, so the engine keeps applying its own defaults.
+ */
 interface StableDiffusionImageGenerationRequest {
   readonly batch_count: number;
+  readonly clip_skip?: number;
+  readonly control_image?: string;
+  readonly control_strength?: number;
   readonly height: number;
+  readonly hires?: StableDiffusionHires;
+  readonly init_image?: string;
+  readonly ip_adapter_image?: string;
+  readonly ip_adapter_strength?: number;
+  readonly lora?: readonly StableDiffusionLora[];
+  readonly mask_image?: string;
   readonly negative_prompt: string;
   readonly output_format: OutputFormatValue;
   readonly prompt: string;
-  readonly sample_params: {
-    readonly guidance: {
-      readonly txt_cfg: number;
-    };
-    readonly sample_steps: number;
-  };
+  readonly ref_images?: readonly string[];
+  readonly sample_params: StableDiffusionSampleParams;
   readonly seed: number;
+  readonly strength?: number;
   readonly width: number;
 }
 
-/** Native stable-diffusion.cpp capability subset required by the platform. */
+/** One native LoRA the engine discovered in its LoRA directory. */
+interface StableDiffusionLoraEntry {
+  readonly name: string;
+  readonly path: string;
+}
+
+/** One native upscaler the engine can run during a hires pass. */
+interface StableDiffusionUpscaler {
+  readonly name: string;
+}
+
+/**
+ * Native stable-diffusion.cpp capability subset required by the platform.
+ *
+ * Everything but the two mode maps is optional: an engine built before these
+ * fields existed still has to pass readiness, and an absent list simply means
+ * the platform publishes nothing selectable for it.
+ */
 interface StableDiffusionCapabilities {
+  readonly features_by_mode?: Readonly<Record<string, readonly string[]>>;
+  readonly loras?: readonly StableDiffusionLoraEntry[];
   readonly output_formats_by_mode: Readonly<Record<string, readonly string[]>>;
+  readonly samplers?: readonly string[];
+  readonly schedulers?: readonly string[];
   readonly supported_modes: readonly string[];
+  readonly upscalers?: readonly StableDiffusionUpscaler[];
 }
 
 /** Native asynchronous image submission response. */
@@ -85,14 +149,47 @@ type StableDiffusionJobStatusValue =
 type StableDiffusionJobKindValue =
   (typeof StableDiffusionJobKind)[keyof typeof StableDiffusionJobKind];
 
+/** Explicit schema for one native discovered LoRA. */
+const StableDiffusionLoraEntrySchema: Schema.Schema<StableDiffusionLoraEntry> =
+  Schema.Struct({
+    name: Schema.NonEmptyString,
+    path: Schema.NonEmptyString,
+  });
+
+/** Explicit schema for one native upscaler. */
+const StableDiffusionUpscalerSchema: Schema.Schema<StableDiffusionUpscaler> =
+  Schema.Struct({ name: Schema.NonEmptyString });
+
 /** Explicit schema for the native capability subset required by readiness. */
 const StableDiffusionCapabilitiesSchema: Schema.Schema<StableDiffusionCapabilities> =
   Schema.Struct({
+    features_by_mode: Schema.optionalWith(
+      Schema.Record({
+        key: Schema.String,
+        value: Schema.Array(Schema.NonEmptyString),
+      }),
+      { exact: true },
+    ),
+    loras: Schema.optionalWith(Schema.Array(StableDiffusionLoraEntrySchema), {
+      exact: true,
+    }),
     output_formats_by_mode: Schema.Record({
       key: Schema.String,
       value: Schema.Array(Schema.NonEmptyString),
     }),
+    samplers: Schema.optionalWith(Schema.Array(Schema.NonEmptyString), {
+      exact: true,
+    }),
+    schedulers: Schema.optionalWith(Schema.Array(Schema.NonEmptyString), {
+      exact: true,
+    }),
     supported_modes: Schema.Array(Schema.NonEmptyString),
+    upscalers: Schema.optionalWith(
+      Schema.Array(StableDiffusionUpscalerSchema),
+      {
+        exact: true,
+      },
+    ),
   });
 
 /** Explicit schema for one native asynchronous submission. */
@@ -154,6 +251,8 @@ const StableDiffusionJobSchema: Schema.Schema<StableDiffusionJob> =
 
 export type {
   StableDiffusionCapabilities,
+  StableDiffusionGuidance,
+  StableDiffusionHires,
   StableDiffusionHttpMethod,
   StableDiffusionImageGenerationRequest,
   StableDiffusionImageResult,
@@ -163,6 +262,10 @@ export type {
   StableDiffusionJobKindValue,
   StableDiffusionJobStatusValue,
   StableDiffusionJobSubmission,
+  StableDiffusionLora,
+  StableDiffusionLoraEntry,
+  StableDiffusionSampleParams,
+  StableDiffusionUpscaler,
 };
 export {
   StableDiffusionCapabilitiesSchema,
@@ -171,4 +274,6 @@ export {
   StableDiffusionJobErrorSchema,
   StableDiffusionJobSchema,
   StableDiffusionJobSubmissionSchema,
+  StableDiffusionLoraEntrySchema,
+  StableDiffusionUpscalerSchema,
 };
