@@ -13,7 +13,9 @@ Built with **NestJS + Fastify**, **Effect**, **Drizzle + SQLite**, and **Bun**. 
   - [Architecture](#architecture)
   - [Setup](#setup)
   - [Models](#models)
-  - [Run](#run)
+  - [Quickstart](#quickstart)
+    - [Production](#production)
+    - [Development](#development)
   - [API](#api)
     - [List available models](#list-available-models)
     - [Upload an input image](#upload-an-input-image)
@@ -109,24 +111,18 @@ engines:
 
 What is selectable *within* an alias - LoRAs, samplers, schedulers, upscalers - is discovered from the engine and published by [`/v1/models`](#list-available-models).
 
-## Run
+## Quickstart
 
-Local development:
+### Production
+
+```bash
+docker compose --profile [cpu|cuda|rocm|vulkan] up -d
+```
+
+### Development
 
 ```bash
 bun run dev
-```
-
-Docker:
-
-```bash
-docker compose --profile [cpu|cuda|rocm|vulkan] up --build -d
-```
-
-Run the checks:
-
-```bash
-bun run verify
 ```
 
 ## API

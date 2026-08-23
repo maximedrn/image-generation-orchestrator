@@ -1,5 +1,8 @@
 name: image-generation-orchestrator
 
+# Runs the published images from the registry: nothing here is built locally.
+# Point PLATFORM_VERSION at a tag to pin a release, and keep `docker compose
+# pull` as the upgrade path. Use docker-compose.dev.yaml to build from source.
 x-engine-common: &engine-common
   restart: unless-stopped
   init: true
@@ -43,9 +46,7 @@ x-engine-common: &engine-common
 
 services:
   app:
-    build:
-      context: .
-      dockerfile: config/docker/app.Dockerfile
+    image: ${PLATFORM_IMAGE_PREFIX:-ghcr.io/maximedrn/image-generation-orchestrator}/app:${PLATFORM_VERSION:-latest}
     restart: unless-stopped
     init: true
     stop_grace_period: 30s
@@ -86,8 +87,10 @@ services:
       - host.docker.internal:host-gateway
     tmpfs:
       - /tmp:size=64m,mode=1777
+    # The platform document is not baked into the image: it is the deployment's
+    # own declaration of models, limits and engines, so it stays a mount.
     volumes:
-      - ./config:/config:ro
+      - ${PLATFORM_CONFIG_DIRECTORY:-./config}:/config:ro
       - ${MODEL_DIRECTORY:-./models}:/models
       - platform-data:/var/lib/image-generation-orchestrator
     networks:
@@ -97,31 +100,18 @@ services:
   engine-cpu:
     <<: *engine-common
     profiles: ["cpu"]
-    build: &engine-build
-      context: .
-      dockerfile: config/docker/engine.Dockerfile
+    image: ${PLATFORM_IMAGE_PREFIX:-ghcr.io/maximedrn/image-generation-orchestrator}/engine-cpu:${PLATFORM_VERSION:-latest}
 
   engine-cuda:
     <<: *engine-common
     profiles: ["cuda"]
-    build:
-      <<: *engine-build
-      args:
-        BUILD_IMAGE: nvidia/cuda:13.3.1-devel-ubuntu26.04
-        RUNTIME_IMAGE: nvidia/cuda:13.3.1-runtime-ubuntu26.04
-        SD_CMAKE_FLAGS: -DSD_CUDA=ON
+    image: ${PLATFORM_IMAGE_PREFIX:-ghcr.io/maximedrn/image-generation-orchestrator}/engine-cuda:${PLATFORM_VERSION:-latest}
     gpus: all
 
   engine-rocm:
     <<: *engine-common
     profiles: ["rocm"]
-    build:
-      <<: *engine-build
-      args:
-        BUILD_IMAGE: rocm/dev-ubuntu-26.04:7.14.0-full
-        RUNTIME_IMAGE: rocm/dev-ubuntu-26.04:7.14.0-full
-        RUNTIME_PACKAGES: ""
-        SD_CMAKE_FLAGS: -DSD_HIPBLAS=ON
+    image: ${PLATFORM_IMAGE_PREFIX:-ghcr.io/maximedrn/image-generation-orchestrator}/engine-rocm:${PLATFORM_VERSION:-latest}
     devices:
       - /dev/kfd:/dev/kfd
       - /dev/dri:/dev/dri
@@ -132,12 +122,7 @@ services:
   engine-vulkan:
     <<: *engine-common
     profiles: ["vulkan"]
-    build:
-      <<: *engine-build
-      args:
-        BUILD_PACKAGES: glslc libvulkan-dev
-        RUNTIME_PACKAGES: libgomp1 libvulkan1 mesa-vulkan-drivers
-        SD_CMAKE_FLAGS: -DSD_VULKAN=ON
+    image: ${PLATFORM_IMAGE_PREFIX:-ghcr.io/maximedrn/image-generation-orchestrator}/engine-vulkan:${PLATFORM_VERSION:-latest}
     devices:
       - /dev/dri:/dev/dri
     group_add:

@@ -34,7 +34,9 @@ jobs:
         uses: actions/checkout@v7.0.1
 
       - name: Configure Docker Compose
-        run: docker compose config --quiet
+        run: |
+          docker compose --file docker-compose.yaml config --quiet
+          docker compose --file docker-compose.dev.yaml config --quiet
         env:
           PLATFORM_API_KEY: ci-only-placeholder
 
