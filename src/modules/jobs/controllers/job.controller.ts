@@ -1,5 +1,9 @@
 import { ClientIp } from "@app/core/http/client-ip.decorator";
-import { HttpParameter, HttpRoute } from "@app/core/http/http.constants";
+import {
+  HttpHeader,
+  HttpParameter,
+  HttpRoute,
+} from "@app/core/http/http.constants";
 import { HttpEffectService } from "@app/core/http/http-effect.service";
 import { SchemaValidationPipe } from "@app/core/http/schema-validation.pipe";
 import { BearerAuthGuard } from "@app/core/security/bearer-auth.guard";
@@ -11,21 +15,24 @@ import type {
 import { JobCreateRequestSchema } from "@app/modules/jobs/job.schema";
 import { JobService } from "@app/modules/jobs/job.service";
 import type {
+  IdempotentRequest,
   JobCreateRequest,
   JobResponse,
 } from "@app/modules/jobs/job.types";
+import { requestHash } from "@app/modules/jobs/job-hashing.helpers";
 import {
   Body,
   Controller,
   Delete,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
   Post,
   UseGuards,
 } from "@nestjs/common";
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
 
 /** Public job HTTP adapter. Business logic remains inside Effect services. */
 @Controller(HttpRoute.jobCollection)
@@ -47,7 +54,9 @@ class JobController {
    *
    * @param {JobCreateRequest} body - Request body decoded at the boundary.
    * @param {string} clientIp - Caller address used only for rate limiting.
-   * @returns {Promise<JobResponse>} Newly queued job.
+   * @param {string | undefined} idempotencyKey - Caller's retry key, when sent.
+   * @returns {Promise<JobResponse>} Newly queued job, or the one an identical
+   *   earlier submission created.
    */
   @Post()
   @HttpCode(HttpStatus.CREATED)
@@ -60,14 +69,24 @@ class JobController {
     )
     body: JobCreateRequest,
     @ClientIp() clientIp: string,
+    @Headers(HttpHeader.idempotencyKey) idempotencyKey?: string,
   ): Promise<JobResponse> {
+    // The hash is computed here, at the boundary, from the body as decoded.
+    // Computing it deeper would mean hashing a value something else had
+    // already had a chance to normalize, and two callers sending the same
+    // request would then depend on that normalization being stable.
+    const idempotency: IdempotentRequest | undefined = Predicate.isNullable(
+      idempotencyKey,
+    )
+      ? undefined
+      : { key: idempotencyKey, requestHash: requestHash(body) };
     return this.#httpEffect.run(
       Effect.flatMap(
         JobService,
         (
           service: JobServiceShape,
         ): Effect.Effect<JobResponse, JobServiceError> =>
-          service.submit(body, clientIp),
+          service.submit(body, clientIp, idempotency),
       ),
     );
   }

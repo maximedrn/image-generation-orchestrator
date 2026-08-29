@@ -2,6 +2,7 @@ import { ConfigService } from "@app/core/config/config.service";
 import type { PlatformConfig } from "@app/core/config/config.types";
 import {
   type DatabaseError,
+  IdempotencyConflictError,
   JobNotCancellableError,
   JobNotFoundError,
   QueueFullError,
@@ -12,6 +13,7 @@ import { RateLimiter } from "@app/core/security/rate-limit.service";
 import { InputRepository } from "@app/infrastructure/database/repository/input-repository.service";
 import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
 import {
+  AdmissionKind,
   JobAdmission,
   JobMessage,
   JobPublicErrorCode,
@@ -26,6 +28,8 @@ import type {
   JobServiceShape,
 } from "@app/modules/jobs/job.interface";
 import type {
+  Admission,
+  IdempotentRequest,
   Job,
   JobCreateRequest,
   JobProgress,
@@ -136,6 +140,15 @@ const getJobResponse = (
 /**
  * Cancels a queued job or requests remote cancellation for a running job.
  *
+ * Idempotent: cancelling twice answers the same thing as cancelling once and
+ * cancels once. A second DELETE used to fail with "already terminal", which is
+ * the wrong answer to "make sure this job is not running" -- and a caller
+ * retrying a request whose response it never saw is exactly who asks that.
+ *
+ * A job that ended some other way is still refused. `succeeded` and `failed`
+ * are not "cancelled arrived late": the work ran, and reporting it cancelled
+ * would tell the caller their credit came back when it did not.
+ *
  * @param {JobRepositoryShape} repository - Persistence adapter.
  * @param {string} id - Job identifier.
  * @returns {Effect.Effect<JobResponse, JobServiceError>} Updated job response.
@@ -151,6 +164,9 @@ const cancelJob = (
       return toJobResponse(cancelledOption.value, []);
     }
     const current: Job = yield* requireJob(repository, id);
+    if (current.status === JobStatus.cancelled || current.cancelRequested) {
+      return toJobResponse(current, []);
+    }
     return yield* Effect.fail(
       new JobNotCancellableError({
         id: current.id,
@@ -253,12 +269,15 @@ const queueFull = (config: PlatformConfig): QueueFullError =>
  * @param {JobServiceDependencies} dependencies - Resolved service dependencies.
  * @param {JobCreateRequest} request - Request decoded by the transport boundary.
  * @param {string} clientKey - Rate-limit key.
+ * @param {IdempotentRequest | undefined} idempotency - The caller's retry key
+ *   and request hash, when they supplied one.
  * @returns {Effect.Effect<JobResponse, JobServiceError>} Accepted job response.
  */
 const submitJob = (
   dependencies: JobServiceDependencies,
   request: JobCreateRequest,
   clientKey: string,
+  idempotency?: IdempotentRequest,
 ): Effect.Effect<JobResponse, JobServiceError> =>
   Effect.gen(function* submitJobEffect() {
     yield* dependencies.rateLimiter.consume(clientKey);
@@ -269,12 +288,29 @@ const submitJob = (
     // would be sampled without them. A link the queue then refuses is instead
     // an unreferenced row, which retention removes with the image it names.
     yield* dependencies.inputs.linkJob(job.id, referencedImageIds(request));
-    const accepted: boolean = yield* dependencies.repository.createIfCapacity(
-      job,
-      dependencies.config.queue.maxQueuedJobs,
-    );
-    if (!accepted) {
+    const admission: Admission =
+      yield* dependencies.repository.createIfCapacity(
+        job,
+        dependencies.config.queue.maxQueuedJobs,
+        idempotency,
+      );
+    if (admission.kind === AdmissionKind.conflicted) {
+      return yield* Effect.fail(
+        new IdempotencyConflictError({
+          key: idempotency?.key ?? "",
+          message: JobMessage.idempotencyConflict,
+        }),
+      );
+    }
+    if (admission.kind === AdmissionKind.full) {
       return yield* Effect.fail(queueFull(dependencies.config));
+    }
+    if (admission.kind === AdmissionKind.replayed) {
+      // The first submission's job as it stands now, read rather than
+      // reconstructed: by the time a retry lands it may already be running or
+      // finished, and answering with a fresh `queued` would tell the caller
+      // something that stopped being true.
+      return yield* getJobResponse(dependencies.repository, admission.jobId);
     }
     return toJobResponse(job, []);
   });
@@ -300,8 +336,9 @@ const createJobService = (
   submit: (
     request: JobCreateRequest,
     clientKey: string,
+    idempotency?: IdempotentRequest,
   ): Effect.Effect<JobResponse, JobServiceError> =>
-    submitJob(dependencies, request, clientKey),
+    submitJob(dependencies, request, clientKey, idempotency),
 });
 
 /** Public job use cases shared by every HTTP adapter. */

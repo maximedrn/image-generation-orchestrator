@@ -80,6 +80,21 @@ class ModelDownloadError extends Data.TaggedError(ErrorTag.modelDownload)<{
   readonly model: string;
 }> {}
 
+/**
+ * An idempotency key was reused for a materially different request.
+ *
+ * Its own error rather than an invalid request: the body is perfectly valid,
+ * and what is wrong is the pairing of a spent key with different work.
+ * Whichever of the two submissions the server picked would be wrong for the
+ * other one, so it picks neither.
+ */
+class IdempotencyConflictError extends Data.TaggedError(
+  ErrorTag.idempotencyConflict,
+)<{
+  readonly key: string;
+  readonly message: string;
+}> {}
+
 /** Durable admission queue cannot accept more work. */
 class QueueFullError extends Data.TaggedError(ErrorTag.queueFull)<{
   readonly message: string;
@@ -117,6 +132,7 @@ type PlatformError =
   | JobNotFoundError
   | LimitExceededError
   | ModelDownloadError
+  | IdempotencyConflictError
   | QueueFullError
   | RateLimitedError
   | StorageError
@@ -131,6 +147,7 @@ export {
   EngineProtocolError,
   EngineRejectedError,
   EngineUnavailableError,
+  IdempotencyConflictError,
   InvalidRequestError,
   JobNotCancellableError,
   JobNotFoundError,

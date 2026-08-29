@@ -1,4 +1,5 @@
 import type {
+  AdmissionKind,
   JobMode,
   JobStatus,
   OutputFormat,
@@ -191,7 +192,28 @@ interface JobTransition {
   readonly to: JobStatusValue;
 }
 
+/** The caller's claim that this submission is one they already made. */
+interface IdempotentRequest {
+  readonly key: string;
+  readonly requestHash: string;
+}
+
+/**
+ * What became of one submission.
+ *
+ * `jobId` is present exactly when there is a job to name: the one just
+ * accepted, or the one an identical earlier submission created. A full queue
+ * and a conflict name nothing, because nothing was queued.
+ */
+type Admission =
+  | { readonly kind: typeof AdmissionKind.accepted; readonly jobId: string }
+  | { readonly kind: typeof AdmissionKind.replayed; readonly jobId: string }
+  | { readonly kind: typeof AdmissionKind.full }
+  | { readonly kind: typeof AdmissionKind.conflicted };
+
 export type {
+  Admission,
+  IdempotentRequest,
   ImageToImageRequest,
   InpaintRequest,
   Job,

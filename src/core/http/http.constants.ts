@@ -54,6 +54,7 @@ const HttpErrorCode = {
   engineProtocol: "ENGINE_PROTOCOL_ERROR",
   engineRejected: "ENGINE_REJECTED",
   engineUnavailable: "ENGINE_UNAVAILABLE",
+  idempotencyConflict: "IDEMPOTENCY_CONFLICT",
   internal: "INTERNAL_ERROR",
   invalidRequest: "INVALID_REQUEST",
   jobNotCancellable: "JOB_NOT_CANCELLABLE",
@@ -86,6 +87,7 @@ const HttpHeader = {
   contentLength: "content-length",
   contentType: "content-type",
   etag: "etag",
+  idempotencyKey: "idempotency-key",
   retryAfter: "retry-after",
 } as const;
 

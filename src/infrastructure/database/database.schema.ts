@@ -1,5 +1,6 @@
 import {
   ColumnMode,
+  IdempotencyColumn,
   IndexName,
   InputColumn,
   JobColumn,
@@ -21,6 +22,25 @@ const InitialAttempt: number = 0;
 
 /** Cancellation flag carried by a freshly admitted job. */
 const InitialCancelRequested: boolean = false;
+
+/**
+ * Spent idempotency keys, and what each was spent on.
+ *
+ * One row per key, written in the transaction that admits the job it names.
+ * The hash is what tells a retry from a mistake: the same key with the same
+ * request is a caller resending, and with a different one it is a caller
+ * reusing a key they should not have.
+ *
+ * Only the digest is kept. Two hashes being equal is the whole question, and
+ * the requests behind them are never compared -- so neither has to be stored a
+ * second time.
+ */
+const idempotencyKeys = sqliteTable(TableName.idempotency, {
+  createdAt: text(IdempotencyColumn.createdAt).notNull(),
+  jobId: text(IdempotencyColumn.jobId).notNull(),
+  key: text(IdempotencyColumn.key).primaryKey(),
+  requestHash: text(IdempotencyColumn.requestHash).notNull(),
+});
 
 /** Durable job queue. One row per admitted generation request. */
 const jobs = sqliteTable(
@@ -114,4 +134,4 @@ type JobRow = typeof jobs.$inferSelect;
 type ResultRow = typeof results.$inferSelect;
 
 export type { InputRow, JobRow, ResultRow };
-export { inputs, jobInputs, jobs, results };
+export { idempotencyKeys, inputs, jobInputs, jobs, results };

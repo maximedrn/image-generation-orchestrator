@@ -2,6 +2,7 @@ import type { PlatformConfig } from "@app/core/config/config.types";
 import type {
   DatabaseError,
   EngineUnavailableError,
+  IdempotencyConflictError,
   InvalidRequestError,
   JobNotCancellableError,
   JobNotFoundError,
@@ -12,6 +13,8 @@ import type {
 import type { RateLimiterShape } from "@app/core/security/security.interface";
 import type { InputRepositoryShape } from "@app/modules/images/image.interface";
 import type {
+  Admission,
+  IdempotentRequest,
   Job,
   JobCreateRequest,
   JobProgress,
@@ -27,6 +30,7 @@ import type { Effect, Option } from "effect";
 type JobServiceError =
   | DatabaseError
   | EngineUnavailableError
+  | IdempotencyConflictError
   | InvalidRequestError
   | JobNotCancellableError
   | JobNotFoundError
@@ -58,6 +62,7 @@ interface JobServiceShape {
   readonly submit: (
     request: JobCreateRequest,
     clientKey: string,
+    idempotency?: IdempotentRequest,
   ) => Effect.Effect<JobResponse, JobServiceError>;
 }
 
@@ -78,11 +83,18 @@ interface JobRepositoryShape {
   ) => Effect.Effect<Option.Option<Job>, DatabaseError>;
   /** Counts the jobs still waiting for an engine. */
   readonly countQueued: () => Effect.Effect<number, DatabaseError>;
-  /** Inserts one job unless the queue is already at its bound. */
+  /**
+   * Inserts one job unless the queue is at its bound, or the key is spent.
+   *
+   * Both decisions belong here rather than in the caller, and for the same
+   * reason: a check made before this call is a check two concurrent callers
+   * can both pass.
+   */
   readonly createIfCapacity: (
     job: Job,
     maxQueuedJobs: number,
-  ) => Effect.Effect<boolean, DatabaseError>;
+    idempotency?: IdempotentRequest,
+  ) => Effect.Effect<Admission, DatabaseError>;
   /** Reads one durable job. */
   readonly getById: (
     id: string,

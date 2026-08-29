@@ -7,6 +7,7 @@ const ErrorTag = {
   engineProtocol: "EngineProtocolError",
   engineRejected: "EngineRejectedError",
   engineUnavailable: "EngineUnavailableError",
+  idempotencyConflict: "IdempotencyConflictError",
   invalidRequest: "InvalidRequestError",
   jobNotCancellable: "JobNotCancellableError",
   jobNotFound: "JobNotFoundError",
