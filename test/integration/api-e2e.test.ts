@@ -57,16 +57,17 @@ describe("public job api over the real runtime", (): void => {
     expect(cancelled.statusCode).toBe(202);
     expect(cancelled.json<JobResponse>().status).toBe(JobStatus.cancelled);
 
-    // Cancelling an already terminal job is a conflict, not a second success.
+    // Cancelling again answers the same thing and cancels once. It used to be
+    // a 409, which is the wrong answer to "make sure this job is not running"
+    // -- and a caller retrying a request whose response it never saw is
+    // exactly who asks that. A job that ended some other way is still refused.
     const again: LightMyRequestResponse = await app.inject({
       headers: AuthHeader,
       method: TestHttpMethod.delete,
       url: `/v1/jobs/${job.id}`,
     });
-    expect(again.statusCode).toBe(409);
-    expect(again.json<PublicErrorResponse>().code).toBe(
-      HttpErrorCode.jobNotCancellable,
-    );
+    expect(again.statusCode).toBe(202);
+    expect(again.json<JobResponse>().status).toBe(JobStatus.cancelled);
   });
 
   // The whole point of the request union: one call combining a conditioning
@@ -147,5 +148,43 @@ describe("public job api over the real runtime", (): void => {
       url: `/v1/jobs/${job.id}/results/0`,
     });
     expect(result.statusCode).toBe(404);
+  });
+
+  test("replays a retried submission and refuses a reused key", async (): Promise<void> => {
+    const app: NestFastifyApplication = await openApiApp(OpenApps);
+    const headers: Record<string, string> = {
+      ...AuthHeader,
+      "idempotency-key": "e2e-retry-key",
+    };
+
+    const first: LightMyRequestResponse = await app.inject({
+      headers,
+      method: TestHttpMethod.post,
+      payload: JobRequestFixture,
+      url: TestRoute.jobCollection,
+    });
+    const retried: LightMyRequestResponse = await app.inject({
+      headers,
+      method: TestHttpMethod.post,
+      payload: JobRequestFixture,
+      url: TestRoute.jobCollection,
+    });
+
+    // The retry is answered with the first job rather than queuing a second.
+    expect(first.statusCode).toBe(201);
+    expect(retried.json<JobResponse>().id).toBe(first.json<JobResponse>().id);
+
+    // The same key on materially different work is a conflict: whichever of
+    // the two the server picked would be wrong for the other one.
+    const clash: LightMyRequestResponse = await app.inject({
+      headers,
+      method: TestHttpMethod.post,
+      payload: { ...JobRequestFixture, prompt: "a different image entirely" },
+      url: TestRoute.jobCollection,
+    });
+    expect(clash.statusCode).toBe(409);
+    expect(clash.json<PublicErrorResponse>().code).toBe(
+      HttpErrorCode.idempotencyConflict,
+    );
   });
 });

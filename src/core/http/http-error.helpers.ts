@@ -150,6 +150,15 @@ const mapRequestError = (error: RequestError): PublicHttpException => {
         error.message,
         HttpStatus.UNPROCESSABLE_ENTITY,
       );
+    case ErrorTag.idempotencyConflict:
+      // 409, not 400. The body is valid; what is wrong is offering a spent
+      // key with different work, and the caller fixes it by using a new key
+      // rather than by correcting the request.
+      return publicException(
+        HttpErrorCode.idempotencyConflict,
+        error.message,
+        HttpStatus.CONFLICT,
+      );
     case ErrorTag.queueFull:
       return publicException(
         HttpErrorCode.queueFull,
@@ -193,6 +202,7 @@ const mapPlatformErrorToHttp = (error: PlatformError): PublicHttpException => {
     case ErrorTag.modelDownload:
     case ErrorTag.storage:
       return mapInfrastructureError(error);
+    case ErrorTag.idempotencyConflict:
     case ErrorTag.invalidRequest:
     case ErrorTag.jobNotCancellable:
     case ErrorTag.jobNotFound:

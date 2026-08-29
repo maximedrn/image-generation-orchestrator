@@ -8,10 +8,19 @@ const DatabaseSettings = {
 
 /** Physical table names. */
 const TableName = {
+  idempotency: "idempotency_keys",
   inputs: "inputs",
   jobInputs: "job_inputs",
   jobs: "jobs",
   results: "results",
+} as const;
+
+/** Physical column names of the idempotency ledger. */
+const IdempotencyColumn = {
+  createdAt: "created_at",
+  jobId: "job_id",
+  key: "key",
+  requestHash: "request_hash",
 } as const;
 
 /** Physical column names of the uploaded input image registry. */
@@ -166,6 +175,7 @@ export {
   DatabaseSettings,
   DecodedJobField,
   ExcludedRow,
+  IdempotencyColumn,
   IndexName,
   InputColumn,
   JobColumn,

@@ -2,12 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { DatabaseServiceShape } from "@app/infrastructure/database/database.types";
 import { createJobRepository } from "@app/infrastructure/database/repository/job-repository.service";
 import {
+  AdmissionKind,
   JobStatus,
   OutputFormat,
   OutputMimeType,
 } from "@app/modules/jobs/job.constants";
 import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
-import type { Job, JobResult } from "@app/modules/jobs/job.types";
+import type { Admission, Job, JobResult } from "@app/modules/jobs/job.types";
 import {
   createJobFixture,
   createTestDatabase,
@@ -53,10 +54,10 @@ describe("SQLite job repository transitions", (): void => {
       createDatabase().database,
     );
     const job: Job = createJobFixture("job-repository-1");
-    const admitted: boolean = await Effect.runPromise(
+    const admitted: Admission = await Effect.runPromise(
       repository.createIfCapacity(job, 10),
     );
-    expect(admitted).toBe(true);
+    expect(admitted.kind).toBe(AdmissionKind.accepted);
     const claimed: Option.Option<Job> = await Effect.runPromise(
       repository.claim(job.id, TestInstant.farFuture, 1),
     );
@@ -82,14 +83,14 @@ describe("SQLite job repository capacity", (): void => {
     const repository: JobRepositoryShape = createJobRepository(
       createDatabase().database,
     );
-    const firstAccepted: boolean = await Effect.runPromise(
+    const firstAccepted: Admission = await Effect.runPromise(
       repository.createIfCapacity(createJobFixture("a"), 1),
     );
-    const secondAccepted: boolean = await Effect.runPromise(
+    const secondAccepted: Admission = await Effect.runPromise(
       repository.createIfCapacity(createJobFixture("b"), 1),
     );
-    expect(firstAccepted).toBe(true);
-    expect(secondAccepted).toBe(false);
+    expect(firstAccepted.kind).toBe(AdmissionKind.accepted);
+    expect(secondAccepted.kind).toBe(AdmissionKind.full);
   });
 });
 
@@ -199,15 +200,15 @@ describe("SQLite job repository concurrency bounds", (): void => {
       (_value: unknown, index: number): Job =>
         createJobFixture(`concurrent-admission-${index}`),
     );
-    const attempts: readonly Promise<boolean>[] = jobs.map(
-      (job: Job): Promise<boolean> =>
+    const attempts: readonly Promise<Admission>[] = jobs.map(
+      (job: Job): Promise<Admission> =>
         Effect.runPromise(
           repository.createIfCapacity(job, ConcurrentAdmissionCapacity),
         ),
     );
-    const accepted: readonly boolean[] = await Promise.all(attempts);
+    const accepted: readonly Admission[] = await Promise.all(attempts);
     const acceptedCount: number = accepted.filter(
-      (value: boolean): boolean => value,
+      (value: Admission): boolean => value.kind === AdmissionKind.accepted,
     ).length;
     expect(acceptedCount).toBe(ConcurrentAdmissionCapacity);
     expect(await Effect.runPromise(repository.countQueued())).toBe(

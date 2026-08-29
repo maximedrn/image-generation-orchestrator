@@ -1,6 +1,21 @@
 import { CapabilityWord } from "@app/core/capability/capability.constants";
 import { LifecycleState } from "@app/core/lifecycle/lifecycle.constants";
 
+/**
+ * What became of one submission.
+ *
+ * A place in the queue and a full queue were the only two outcomes before an
+ * idempotency key existed. A replay and a conflict are two more, and neither of
+ * them is "no room" -- so the answer is a tagged value rather than a boolean
+ * that would have to mean four things.
+ */
+const AdmissionKind = {
+  accepted: "accepted",
+  conflicted: "conflicted",
+  full: "full",
+  replayed: "replayed",
+} as const;
+
 /** Job statuses persisted by the platform. */
 const JobStatus = {
   cancelled: LifecycleState.cancelled,
@@ -93,6 +108,9 @@ const JobMessage = {
   costExceeded: "requested generation cost exceeds the configured limit",
   dimensionsExceeded: "requested dimensions exceed",
   generationFailed: "image generation failed",
+  idempotencyConflict:
+    "This Idempotency-Key was already used for a different request. " +
+    "Reuse the key only to retry the identical submission.",
   inputBytesExceeded: "normalized request exceeds the configured input limit",
   inputPixelsExceeded: "input image exceeds the configured pixel limit",
   invalidRequest: "invalid generation request",
@@ -144,6 +162,7 @@ const OutputExtension = {
 } as const;
 
 export {
+  AdmissionKind,
   JobAdmission,
   JobDefault,
   JobErrorCode,

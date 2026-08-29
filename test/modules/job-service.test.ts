@@ -17,13 +17,15 @@ import type {
   JobServiceError,
   JobServiceShape,
 } from "@app/modules/jobs/job.interface";
-import { getJobResult } from "@app/modules/jobs/job.service";
+import { cancelJob, getJobResult } from "@app/modules/jobs/job.service";
 import type {
+  IdempotentRequest,
   Job,
   JobCreateRequest,
   JobResponse,
   JobResult,
 } from "@app/modules/jobs/job.types";
+import { requestHash } from "@app/modules/jobs/job-hashing.helpers";
 import {
   createJobServiceFixture,
   type JobServiceFixture,
@@ -90,6 +92,9 @@ afterEach((): void => {
     database.client.close();
   }
 });
+
+/** One idempotency key, reused across the retry scenarios. */
+const RetryKey: string = "service-retry-key";
 
 describe("job service admission", (): void => {
   test("accepts a fully valid request into the durable queue", async (): Promise<void> => {
@@ -174,5 +179,120 @@ describe("job service admission", (): void => {
     if (Either.isLeft(result)) {
       expect(result.left._tag).toBe(ErrorTag.invalidRequest);
     }
+  });
+});
+
+describe("job service idempotency", (): void => {
+  test("replays the first job and refuses a reused key", async (): Promise<void> => {
+    const config: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/job-service-idempotent`,
+    );
+    const outcome: {
+      readonly first: JobResponse;
+      readonly replay: JobResponse;
+      readonly clash: Either.Either<JobResponse, JobServiceError>;
+    } = await Effect.runPromise(
+      openJobService(config).pipe(
+        Effect.flatMap((service: JobServiceShape) =>
+          Effect.gen(function* idempotentSubmissions() {
+            const claim: IdempotentRequest = {
+              key: RetryKey,
+              requestHash: requestHash(JobRequestFixture),
+            };
+            const first: JobResponse = yield* service.submit(
+              JobRequestFixture,
+              TestCaller.rateLimitKey,
+              claim,
+            );
+            const replay: JobResponse = yield* service.submit(
+              JobRequestFixture,
+              TestCaller.rateLimitKey,
+              claim,
+            );
+            const other: JobCreateRequest = {
+              ...JobRequestFixture,
+              prompt: "a materially different image",
+            };
+            const clash: Either.Either<JobResponse, JobServiceError> =
+              yield* Effect.either(
+                service.submit(other, TestCaller.rateLimitKey, {
+                  key: RetryKey,
+                  requestHash: requestHash(other),
+                }),
+              );
+            return { clash, first, replay };
+          }),
+        ),
+      ),
+    );
+    // The retry is answered with the first job, not a second one.
+    expect(outcome.replay.id).toBe(outcome.first.id);
+    // The reused key is refused rather than guessed at.
+    expect(Either.isLeft(outcome.clash)).toBe(true);
+    expect(Either.isLeft(outcome.clash) && outcome.clash.left._tag).toBe(
+      ErrorTag.idempotencyConflict,
+    );
+  });
+
+  test("still refuses to cancel a job that ended some other way", async (): Promise<void> => {
+    // Making cancellation idempotent must not make it a no-op on a job that
+    // ran. `succeeded` is not "cancelled arrived late": reporting it cancelled
+    // would tell the caller their credit came back when it did not.
+    const database: DatabaseServiceShape = createTestDatabase();
+    JobServiceDatabases.push(database);
+    const repository: JobRepositoryShape = createJobRepository(
+      database.database,
+    );
+    const job: Job = createJobFixture("cancel-after-success");
+    await Effect.runPromise(repository.createIfCapacity(job, 10));
+    await Effect.runPromise(
+      repository.transition({
+        changes: {},
+        from: JobStatus.queued,
+        id: job.id,
+        to: JobStatus.running,
+      }),
+    );
+    await Effect.runPromise(
+      repository.transition({
+        changes: {},
+        from: JobStatus.running,
+        id: job.id,
+        to: JobStatus.succeeded,
+      }),
+    );
+    const refused: Either.Either<JobResponse, JobServiceError> =
+      await Effect.runPromise(Effect.either(cancelJob(repository, job.id)));
+    expect(Either.isLeft(refused)).toBe(true);
+    expect(Either.isLeft(refused) && refused.left._tag).toBe(
+      ErrorTag.jobNotCancellable,
+    );
+  });
+
+  test("cancels twice with the same answer", async (): Promise<void> => {
+    const config: PlatformConfig = createPlatformConfigFixture(
+      `${TestTempRoot}/job-service-cancel-twice`,
+    );
+    const outcome: {
+      readonly first: JobResponse;
+      readonly again: JobResponse;
+    } = await Effect.runPromise(
+      openJobService(config).pipe(
+        Effect.flatMap((service: JobServiceShape) =>
+          Effect.gen(function* cancelTwice() {
+            const admitted: JobResponse = yield* submitValidFixture(service);
+            const first: JobResponse = yield* service.cancel(admitted.id);
+            const again: JobResponse = yield* service.cancel(admitted.id);
+            return { again, first };
+          }),
+        ),
+      ),
+    );
+    // "Make sure this job is not running" is answered the same way however
+    // many times it is asked. A caller retrying a request whose response it
+    // never saw is exactly who asks twice.
+    expect(outcome.first.status).toBe(JobStatus.cancelled);
+    expect(outcome.again.status).toBe(JobStatus.cancelled);
+    expect(outcome.again.id).toBe(outcome.first.id);
   });
 });
