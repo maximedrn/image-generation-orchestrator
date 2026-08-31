@@ -37,6 +37,7 @@ const IdempotencyColumn = {
   jobId: "job_id",
   key: "key",
   requestHash: "request_hash",
+  scope: "scope",
 } as const;
 
 /** Physical column names of the uploaded input image registry. */

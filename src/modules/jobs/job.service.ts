@@ -19,6 +19,7 @@ import {
   JobAdmission,
   JobMessage,
   JobPublicErrorCode,
+  JobSchemaLimits,
   JobStatus,
 } from "@app/modules/jobs/job.constants";
 import { createQueuedJob } from "@app/modules/jobs/job.factory";
@@ -251,6 +252,26 @@ const validateCallback = (
 };
 
 /**
+ * Refuses an idempotency key longer than the ledger should ever store.
+ *
+ * The key is the caller's to choose and it becomes half a primary key, so its
+ * length is the platform's to bound. Left open, one header would decide how
+ * much a row costs.
+ *
+ * @param {IdempotentRequest | undefined} idempotency - The caller's claim.
+ * @returns {Effect.Effect<void, InvalidRequestError>} Validation effect.
+ */
+const validateIdempotencyKey = (
+  idempotency: IdempotentRequest | undefined,
+): Effect.Effect<void, InvalidRequestError> =>
+  Predicate.isNullable(idempotency) ||
+  idempotency.key.length <= JobSchemaLimits.idempotencyKeyMax
+    ? Effect.void
+    : Effect.fail(
+        new InvalidRequestError({ message: JobMessage.idempotencyKeyTooLong }),
+      );
+
+/**
  * Applies every admission check a request has to pass before it is queued.
  *
  * @param {JobServiceDependencies} dependencies - Resolved service dependencies.
@@ -322,6 +343,7 @@ const submitJob = (
 ): Effect.Effect<JobResponse, JobServiceError> =>
   Effect.gen(function* submitJobEffect() {
     yield* dependencies.rateLimiter.consume(clientKey);
+    yield* validateIdempotencyKey(idempotency);
     yield* validateJobRequest(dependencies, request);
     const job: Job = yield* createQueuedJob(request);
     // Linked before the job exists, not after: the reverse order would let a
@@ -407,5 +429,6 @@ export {
   submitJob,
   toJobProgress,
   toJobResponse,
+  validateIdempotencyKey,
   validateJobRequest,
 };

@@ -60,6 +60,12 @@ const JobSchemaLimits = {
   guidanceMin: 0,
   hiresScaleMax: 8,
   hiresScaleMin: 1,
+  // Long enough for a UUID, a ULID or a caller's own composite key, short
+  // enough that the ledger cannot be filled with one header. Bounded here
+  // rather than left to the server's header limit, which is a different
+  // number on every deployment and not a decision this contract should
+  // inherit.
+  idempotencyKeyMax: 255,
   loraCountMax: 64,
   loraWeightMax: 8,
   loraWeightMin: -8,
@@ -131,6 +137,7 @@ const JobMessage = {
   idempotencyConflict:
     "This Idempotency-Key was already used for a different request. " +
     "Reuse the key only to retry the identical submission.",
+  idempotencyKeyTooLong: "Idempotency-Key is longer than the platform accepts.",
   inputBytesExceeded: "normalized request exceeds the configured input limit",
   inputPixelsExceeded: "input image exceeds the configured pixel limit",
   invalidRequest: "invalid generation request",

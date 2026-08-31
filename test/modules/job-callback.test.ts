@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { PlatformConfig } from "@app/core/config/config.types";
 import { ErrorTag } from "@app/core/errors/error.constants";
-import { JobMessage } from "@app/modules/jobs/job.constants";
+import { JobMessage, JobSchemaLimits } from "@app/modules/jobs/job.constants";
 import { JobCreateRequestSchema } from "@app/modules/jobs/job.schema";
 import type { JobCreateRequest } from "@app/modules/jobs/job.types";
 import { createJobServiceFixture } from "@test/fixtures/job-service.fixture";
@@ -103,6 +103,42 @@ describe("asking to be told how a job ended", (): void => {
     // A platform with no signing secret is not a broken platform. Polling stays
     // a first-class way to use it.
     const exit: SubmissionExit = await submitWith("", JobRequestFixture);
+
+    expect(Exit.isSuccess(exit)).toBe(true);
+  });
+});
+
+describe("the idempotency key a request may carry", (): void => {
+  test("refuses a key longer than the ledger should store", async (): Promise<void> => {
+    // The key becomes half a primary key. Left unbounded, one header would
+    // decide how much a row costs.
+    const exit: SubmissionExit = await Effect.runPromiseExit(
+      createJobServiceFixture(configWithSecret(TestCallback.secret)).pipe(
+        Effect.flatMap((fixture) =>
+          fixture.service.submit(JobRequestFixture, Caller, {
+            key: "k".repeat(JobSchemaLimits.idempotencyKeyMax + 1),
+            requestHash: "hash",
+            scope: "caller-a",
+          }),
+        ),
+      ),
+    );
+
+    expect(failureTag(exit)).toBe(ErrorTag.invalidRequest);
+  });
+
+  test("accepts one at the limit", async (): Promise<void> => {
+    const exit: SubmissionExit = await Effect.runPromiseExit(
+      createJobServiceFixture(configWithSecret(TestCallback.secret)).pipe(
+        Effect.flatMap((fixture) =>
+          fixture.service.submit(JobRequestFixture, Caller, {
+            key: "k".repeat(JobSchemaLimits.idempotencyKeyMax),
+            requestHash: "hash",
+            scope: "caller-a",
+          }),
+        ),
+      ),
+    );
 
     expect(Exit.isSuccess(exit)).toBe(true);
   });

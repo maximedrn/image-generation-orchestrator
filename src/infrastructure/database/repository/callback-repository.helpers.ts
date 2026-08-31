@@ -22,6 +22,7 @@ import {
   buildPayload,
   serializePayload,
 } from "@app/infrastructure/notifier/notifier-payload.helpers";
+import { JobStatus } from "@app/modules/jobs/job.constants";
 import type { JobStatusValue } from "@app/modules/jobs/job.types";
 import { isTerminalJobStatus } from "@app/modules/jobs/job.utils";
 import { and, asc, eq, inArray, isNull, lte, or } from "drizzle-orm";
@@ -30,7 +31,6 @@ import { Effect, Predicate } from "effect";
 /** What a terminal transition knows about the job it just ended. */
 interface TerminalJob {
   readonly callbackUrl: string | null;
-  readonly errorMessage: string | null;
   readonly id: string;
   readonly status: JobStatusValue;
 }
@@ -84,8 +84,8 @@ const enqueueDelivery = (
       nextAttemptAt: nowIso,
       payloadJson: serializePayload(
         buildPayload({
-          errorMessage: job.errorMessage,
           eventId,
+          failed: job.status === JobStatus.failed,
           jobId: job.id,
           occurredAt: nowIso,
           publicBaseUrl,

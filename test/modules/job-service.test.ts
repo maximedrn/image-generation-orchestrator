@@ -97,6 +97,9 @@ afterEach((): void => {
 /** One idempotency key, reused across the retry scenarios. */
 const RetryKey: string = "service-retry-key";
 
+/** One caller, since these scenarios are about keys and not identity. */
+const TestScope: string = "scope-a";
+
 describe("job service admission", (): void => {
   test("accepts a fully valid request into the durable queue", async (): Promise<void> => {
     const config: PlatformConfig = createPlatformConfigFixture(
@@ -200,6 +203,7 @@ describe("job service idempotency", (): void => {
             const claim: IdempotentRequest = {
               key: RetryKey,
               requestHash: requestHash(JobRequestFixture),
+              scope: TestScope,
             };
             const first: JobResponse = yield* service.submit(
               JobRequestFixture,
@@ -220,6 +224,7 @@ describe("job service idempotency", (): void => {
                 service.submit(other, TestCaller.rateLimitKey, {
                   key: RetryKey,
                   requestHash: requestHash(other),
+                  scope: TestScope,
                 }),
               );
             return { clash, first, replay };

@@ -3,13 +3,20 @@ import type { DatabaseServiceShape } from "@app/infrastructure/database/database
 import { createJobRepository } from "@app/infrastructure/database/repository/job-repository.service";
 import { AdmissionKind } from "@app/modules/jobs/job.constants";
 import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
-import type { Admission, IdempotentRequest } from "@app/modules/jobs/job.types";
+import type {
+  Admission,
+  IdempotentRequest,
+  Job,
+} from "@app/modules/jobs/job.types";
 import {
   createJobFixture,
   createTestDatabase,
   TestCallback,
 } from "@test/fixtures/platform.fixture";
 import { Effect } from "effect";
+
+/** One caller, since these scenarios are about keys and not identity. */
+const TestScope: string = "scope-a";
 
 /** Open in-memory databases requiring test cleanup. */
 const Databases: DatabaseServiceShape[] = [];
@@ -53,6 +60,38 @@ afterEach((): void => {
 });
 
 describe("SQLite job repository idempotency", (): void => {
+  test("keeps one caller's key from answering another caller's submission", async (): Promise<void> => {
+    // The key is a string the caller picks. Two callers picking the same one is
+    // not a retry, and handing the second the first's job would hand them
+    // someone else's work.
+    const repository: JobRepositoryShape = createJobRepository(
+      createDatabase().database,
+      TestCallback.publicBaseUrl,
+    );
+    const mine: Job = createJobFixture("scoped-mine");
+    const theirs: Job = createJobFixture("scoped-theirs");
+
+    const first: Admission = await Effect.runPromise(
+      repository.createIfCapacity(mine, AmpleCapacity, {
+        key: RetryKey,
+        requestHash: SameRequestHash,
+        scope: "caller-a",
+      }),
+    );
+    const second: Admission = await Effect.runPromise(
+      repository.createIfCapacity(theirs, AmpleCapacity, {
+        key: RetryKey,
+        requestHash: SameRequestHash,
+        scope: "caller-b",
+      }),
+    );
+
+    expect(first.kind).toBe(AdmissionKind.accepted);
+    // Accepted, not replayed: the other caller's ledger entry is not theirs to
+    // be answered from.
+    expect(second.kind).toBe(AdmissionKind.accepted);
+  });
+
   test("replays the first job for an identical submission", async (): Promise<void> => {
     const repository: JobRepositoryShape = createJobRepository(
       createDatabase().database,
@@ -61,6 +100,7 @@ describe("SQLite job repository idempotency", (): void => {
     const claim: IdempotentRequest = {
       key: RetryKey,
       requestHash: SameRequestHash,
+      scope: TestScope,
     };
     const first: Admission = await Effect.runPromise(
       repository.createIfCapacity(
@@ -96,12 +136,14 @@ describe("SQLite job repository idempotency", (): void => {
       repository.createIfCapacity(createJobFixture("first"), AmpleCapacity, {
         key: RetryKey,
         requestHash: SameRequestHash,
+        scope: TestScope,
       }),
     );
     const clash: Admission = await Effect.runPromise(
       repository.createIfCapacity(createJobFixture("other"), AmpleCapacity, {
         key: RetryKey,
         requestHash: OtherRequestHash,
+        scope: TestScope,
       }),
     );
     // Whichever of the two the server picked would be wrong for the other,
@@ -135,6 +177,7 @@ describe("SQLite job repository idempotency", (): void => {
     const claim: IdempotentRequest = {
       key: RetryKey,
       requestHash: SameRequestHash,
+      scope: TestScope,
     };
     const attempts: readonly Promise<Admission>[] = Array.from(
       { length: RacingSubmissionCount },

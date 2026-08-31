@@ -83,6 +83,7 @@ const HttpErrorMessage = {
 
 /** HTTP response header names emitted explicitly by platform adapters. */
 const HttpHeader = {
+  authorization: "authorization",
   cacheControl: "cache-control",
   contentLength: "content-length",
   contentType: "content-type",

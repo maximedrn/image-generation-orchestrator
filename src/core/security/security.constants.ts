@@ -9,6 +9,9 @@ const AuthSchemeSeparator: string = " ";
 
 /** Bearer authentication vocabulary shared by the guard and the service. */
 const BearerAuth = {
+  // Names a caller who presented nothing, which only happens when auth is off.
+  // A fixed word rather than an empty string, so a scope is never blank.
+  anonymousPrincipal: "anonymous",
   header: "authorization",
   prefix: `${AuthScheme.bearer}${AuthSchemeSeparator}`,
 } as const;

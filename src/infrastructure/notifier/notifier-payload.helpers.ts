@@ -1,8 +1,7 @@
 import { resultUrl } from "@app/core/http/http-url.helpers";
 import type { CallbackPayload } from "@app/infrastructure/notifier/notifier.types";
-import { JobStatus } from "@app/modules/jobs/job.constants";
+import { JobMessage, JobStatus } from "@app/modules/jobs/job.constants";
 import type { JobStatusValue } from "@app/modules/jobs/job.types";
-import { Predicate } from "effect";
 
 /**
  * Everything the sender needs to describe one terminal outcome.
@@ -12,8 +11,8 @@ import { Predicate } from "effect";
  * would race a retention pass.
  */
 interface TerminalOutcome {
-  readonly errorMessage: string | null;
   readonly eventId: string;
+  readonly failed: boolean;
   readonly jobId: string;
   readonly occurredAt: string;
   readonly publicBaseUrl: string;
@@ -41,9 +40,11 @@ const buildPayload = (outcome: TerminalOutcome): CallbackPayload => ({
         ),
       }
     : {}),
-  ...(Predicate.isNullable(outcome.errorMessage)
-    ? {}
-    : { error: outcome.errorMessage }),
+  // The same public message the polling API gives, not the engine's own words.
+  // A caller should not learn more about the platform's internals from asking
+  // to be told than from asking, and the engine's message is written for an
+  // operator reading a log, not for the outside.
+  ...(outcome.failed ? { error: JobMessage.generationFailed } : {}),
   eventId: outcome.eventId,
   jobId: outcome.jobId,
   occurredAt: outcome.occurredAt,
