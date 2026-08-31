@@ -11,6 +11,9 @@ server:
 security:
   auth: "bearer"
 callbacks:
+  # Off: a signed body over plain HTTP is still readable by anything on the
+  # path, and a generation result says what its user asked for.
+  allowInsecure: false
   # Named key, so PLATFORM_CALLBACK_SECRET can be rotated by teaching the
   # receiver the next one and cutting over, rather than stopping both sides at
   # the same instant. Without that secret the platform still runs; submissions

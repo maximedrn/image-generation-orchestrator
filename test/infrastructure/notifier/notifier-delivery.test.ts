@@ -20,7 +20,12 @@ import type { CallbackDelivery } from "@app/infrastructure/notifier/notifier.typ
 import { JobStatus } from "@app/modules/jobs/job.constants";
 import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
 import type { Job } from "@app/modules/jobs/job.types";
-import { FetchHttpClient, HttpClient } from "@effect/platform";
+import {
+  HttpClient,
+  HttpClientError,
+  type HttpClientRequest,
+  HttpClientResponse,
+} from "@effect/platform";
 import {
   createJobFixture,
   createTestDatabase,
@@ -31,8 +36,14 @@ import { Effect, Exit } from "effect";
 /** Open in-memory databases requiring test cleanup. */
 const Databases: DatabaseServiceShape[] = [];
 
-/** Stub receivers requiring test cleanup. */
-const Servers: Bun.Server<undefined>[] = [];
+/**
+ * A public address the guard accepts without a DNS round trip.
+ *
+ * A literal, so resolution is local and the suite does not depend on the
+ * network. It is never actually connected to: the client below is a stub, in
+ * the same way the segmentation service tests its own notifier.
+ */
+const ReceiverUrl: string = "https://93.184.216.34/hook";
 
 /** Queue capacity ample enough that admission never refuses. */
 const AmpleCapacity: number = 10;
@@ -51,7 +62,12 @@ interface Received {
 }
 
 /**
- * Starts a receiver that answers a fixed status and records what it verified.
+ * Builds a receiver that answers a fixed status and records what it verified.
+ *
+ * A stub client rather than a listening server, because the address guard now
+ * refuses loopback -- which is the point of the guard, and the same trade the
+ * segmentation service makes when it tests its own notifier against a mock
+ * transport and a public URL.
  *
  * The verification is spelled out here rather than by calling the sender's own
  * signing helper, so what this test proves is that the sender satisfies an
@@ -59,36 +75,54 @@ interface Received {
  *
  * @param {number} status - Status every request is answered with.
  * @param {Received[]} log - Where each request is recorded.
- * @returns {Bun.Server<undefined>} Listening receiver.
+ * @returns {HttpClient.HttpClient} Stub client.
  */
-const startReceiver = (
+const receiverAnswering = (
   status: number,
   log: Received[],
-): Bun.Server<undefined> => {
-  const server: Bun.Server<undefined> = Bun.serve({
-    fetch: async (request: Request): Promise<Response> => {
-      const body: string = await request.text();
-      const timestamp: string =
-        request.headers.get(DeliverySignature.timestampHeader) ?? "";
-      const expected: string = `${DeliverySignature.prefix}${new Bun.CryptoHasher(
-        "sha256",
-        TestCallback.secret,
-      )
-        .update(`${timestamp}.${body}`)
-        .digest("hex")}`;
-      log.push({
-        body,
-        keyId: request.headers.get(DeliverySignature.keyHeader) ?? "",
-        verified:
-          request.headers.get(DeliverySignature.signatureHeader) === expected,
-      });
-      return new Response("", { status });
-    },
-    port: 0,
-  });
-  Servers.push(server);
-  return server;
-};
+): HttpClient.HttpClient =>
+  HttpClient.make(
+    (
+      request: HttpClientRequest.HttpClientRequest,
+    ): Effect.Effect<HttpClientResponse.HttpClientResponse> =>
+      Effect.sync((): HttpClientResponse.HttpClientResponse => {
+        const body: string =
+          request.body._tag === "Uint8Array"
+            ? new TextDecoder().decode(request.body.body)
+            : "";
+        const timestamp: string =
+          request.headers[DeliverySignature.timestampHeader] ?? "";
+        const expected: string = `${DeliverySignature.prefix}${new Bun.CryptoHasher(
+          "sha256",
+          TestCallback.secret,
+        )
+          .update(`${timestamp}.${body}`)
+          .digest("hex")}`;
+        log.push({
+          body,
+          keyId: request.headers[DeliverySignature.keyHeader] ?? "",
+          verified:
+            request.headers[DeliverySignature.signatureHeader] === expected,
+        });
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response("", { status }),
+        );
+      }),
+  );
+
+/** A client standing for a receiver that cannot be reached at all. */
+const unreachableReceiver: HttpClient.HttpClient = HttpClient.make(
+  (
+    request: HttpClientRequest.HttpClientRequest,
+  ): Effect.Effect<never, HttpClientError.RequestError> =>
+    Effect.fail(
+      new HttpClientError.RequestError({
+        reason: "Transport",
+        request,
+      }),
+    ),
+);
 
 /**
  * Creates and tracks an in-memory migrated database.
@@ -139,20 +173,15 @@ const finishedJob = async (
  */
 const drain = (
   database: DatabaseServiceShape,
+  client: HttpClient.HttpClient,
   config: CallbacksConfig = TestCallback,
 ): Promise<void> =>
   Effect.runPromise(
-    HttpClient.HttpClient.pipe(
-      Effect.flatMap(
-        (client: HttpClient.HttpClient): Effect.Effect<void> =>
-          drainOnce({
-            client,
-            config,
-            repository: createCallbackRepository(database.database),
-          }).pipe(Effect.orDie),
-      ),
-      Effect.provide(FetchHttpClient.layer),
-    ),
+    drainOnce({
+      client,
+      config,
+      repository: createCallbackRepository(database.database),
+    }).pipe(Effect.orDie),
   );
 
 /**
@@ -168,17 +197,16 @@ const onlyDelivery = (
 
 afterEach((): void => {
   for (const database of Databases.splice(0)) database.client.close();
-  for (const server of Servers.splice(0)) server.stop(true);
 });
 
 describe("the callback sender", (): void => {
   test("delivers what a job owes, signed the way the receiver checks", async (): Promise<void> => {
     const log: Received[] = [];
-    const receiver: Bun.Server<undefined> = startReceiver(200, log);
+    const client: HttpClient.HttpClient = receiverAnswering(200, log);
     const database: DatabaseServiceShape = createDatabase();
-    const job: Job = await finishedJob(database, receiver.url.href);
+    const job: Job = await finishedJob(database, ReceiverUrl);
 
-    await drain(database);
+    await drain(database, client);
 
     expect(log.length).toBe(OneRequest);
     expect(log[0]?.verified).toBe(true);
@@ -189,35 +217,35 @@ describe("the callback sender", (): void => {
 
   test("sends the stored bytes verbatim, because the signature covers them", async (): Promise<void> => {
     const log: Received[] = [];
-    const receiver: Bun.Server<undefined> = startReceiver(200, log);
+    const client: HttpClient.HttpClient = receiverAnswering(200, log);
     const database: DatabaseServiceShape = createDatabase();
-    await finishedJob(database, receiver.url.href);
+    await finishedJob(database, ReceiverUrl);
     const stored: string = onlyDelivery(database)?.payloadJson ?? "";
 
-    await drain(database);
+    await drain(database, client);
 
     expect(log[0]?.body).toBe(stored);
   });
 
   test("stops retrying once acknowledged", async (): Promise<void> => {
     const log: Received[] = [];
-    const receiver: Bun.Server<undefined> = startReceiver(200, log);
+    const client: HttpClient.HttpClient = receiverAnswering(200, log);
     const database: DatabaseServiceShape = createDatabase();
-    await finishedJob(database, receiver.url.href);
+    await finishedJob(database, ReceiverUrl);
 
-    await drain(database);
-    await drain(database);
+    await drain(database, client);
+    await drain(database, client);
 
     expect(log.length).toBe(OneRequest);
   });
 
   test("keeps a delivery owed when the receiver is failing", async (): Promise<void> => {
     const log: Received[] = [];
-    const receiver: Bun.Server<undefined> = startReceiver(503, log);
+    const client: HttpClient.HttpClient = receiverAnswering(503, log);
     const database: DatabaseServiceShape = createDatabase();
-    await finishedJob(database, receiver.url.href);
+    await finishedJob(database, ReceiverUrl);
 
-    await drain(database);
+    await drain(database, client);
 
     const row: CallbackRow | undefined = onlyDelivery(database);
     expect(row?.state).toBe(DeliveryState.pending);
@@ -230,23 +258,54 @@ describe("the callback sender", (): void => {
 
   test("waits out the backoff instead of retrying immediately", async (): Promise<void> => {
     const log: Received[] = [];
-    const receiver: Bun.Server<undefined> = startReceiver(503, log);
+    const client: HttpClient.HttpClient = receiverAnswering(503, log);
     const database: DatabaseServiceShape = createDatabase();
-    await finishedJob(database, receiver.url.href);
+    await finishedJob(database, ReceiverUrl);
 
-    await drain(database);
-    await drain(database);
+    await drain(database, client);
+    await drain(database, client);
 
     expect(log.length).toBe(OneRequest);
   });
 
+  test("refuses a receiver that answers with a redirect", async (): Promise<void> => {
+    // Redirects are not followed, so a receiver that passed the address check
+    // cannot hand the platform a second address that never did. Reported as a
+    // refusal rather than retried: it will not change.
+    const log: Received[] = [];
+    const client: HttpClient.HttpClient = receiverAnswering(302, log);
+    const database: DatabaseServiceShape = createDatabase();
+    await finishedJob(database, ReceiverUrl);
+
+    await drain(database, client);
+
+    expect(onlyDelivery(database)?.state).toBe(DeliveryState.exhausted);
+    expect(onlyDelivery(database)?.lastError).toContain("302");
+  });
+
+  test("refuses to deliver to an address that turned internal", async (): Promise<void> => {
+    // The admission check is not the one that protects: a name that resolved
+    // publicly when the job was accepted can resolve to loopback by the time
+    // its result is ready. The delivery-time check is what catches that.
+    const log: Received[] = [];
+    const client: HttpClient.HttpClient = receiverAnswering(200, log);
+    const database: DatabaseServiceShape = createDatabase();
+    await finishedJob(database, "https://127.0.0.1/hook");
+
+    await drain(database, client);
+
+    expect(log.length).toBe(0);
+    expect(onlyDelivery(database)?.state).toBe(DeliveryState.exhausted);
+    expect(onlyDelivery(database)?.lastError).toContain("public hosts");
+  });
+
   test("gives up on a receiver that refuses the body", async (): Promise<void> => {
     const log: Received[] = [];
-    const receiver: Bun.Server<undefined> = startReceiver(400, log);
+    const client: HttpClient.HttpClient = receiverAnswering(400, log);
     const database: DatabaseServiceShape = createDatabase();
-    await finishedJob(database, receiver.url.href);
+    await finishedJob(database, ReceiverUrl);
 
-    await drain(database);
+    await drain(database, client);
 
     expect(onlyDelivery(database)?.state).toBe(DeliveryState.exhausted);
     expect(log.length).toBe(OneRequest);
@@ -254,9 +313,12 @@ describe("the callback sender", (): void => {
 
   test("gives up on a receiver that is simply not there", async (): Promise<void> => {
     const database: DatabaseServiceShape = createDatabase();
-    await finishedJob(database, "http://127.0.0.1:1/hook");
+    await finishedJob(database, ReceiverUrl);
 
-    await drain(database, { ...TestCallback, maxAttempts: 1 });
+    await drain(database, unreachableReceiver, {
+      ...TestCallback,
+      maxAttempts: 1,
+    });
 
     const row: CallbackRow | undefined = onlyDelivery(database);
     expect(row?.state).toBe(DeliveryState.exhausted);
@@ -275,18 +337,12 @@ describe("the callback sender", (): void => {
       settle: (): Effect.Effect<void, DatabaseError> => Effect.void,
     };
 
-    const exit: Exit.Exit<void> = await Effect.runPromiseExit(
-      HttpClient.HttpClient.pipe(
-        Effect.flatMap(
-          (client: HttpClient.HttpClient): Effect.Effect<void> =>
-            safeDrainOnce({
-              client,
-              config: TestCallback,
-              repository: failing,
-            }),
-        ),
-        Effect.provide(FetchHttpClient.layer),
-      ),
+    const exit: Exit.Exit<void, unknown> = await Effect.runPromiseExit(
+      safeDrainOnce({
+        client: unreachableReceiver,
+        config: TestCallback,
+        repository: failing,
+      }),
     );
 
     expect(Exit.isSuccess(exit)).toBe(true);
@@ -296,22 +352,16 @@ describe("the callback sender", (): void => {
     // A deployment with no secret can have no pending rows, because a
     // submission asking for a callback is refused at admission.
     const log: Received[] = [];
-    const receiver: Bun.Server<undefined> = startReceiver(200, log);
+    const client: HttpClient.HttpClient = receiverAnswering(200, log);
     const database: DatabaseServiceShape = createDatabase();
-    await finishedJob(database, receiver.url.href);
+    await finishedJob(database, ReceiverUrl);
 
     await Effect.runPromise(
-      HttpClient.HttpClient.pipe(
-        Effect.flatMap(
-          (client: HttpClient.HttpClient): Effect.Effect<void> =>
-            createNotifier({
-              client,
-              config: { ...TestCallback, secret: "" },
-              repository: createCallbackRepository(database.database),
-            }).run,
-        ),
-        Effect.provide(FetchHttpClient.layer),
-      ),
+      createNotifier({
+        client,
+        config: { ...TestCallback, secret: "" },
+        repository: createCallbackRepository(database.database),
+      }).run,
     );
 
     expect(log.length).toBe(0);
@@ -320,7 +370,7 @@ describe("the callback sender", (): void => {
 
   test("leases a claimed row so a second sender does not send it twice", async (): Promise<void> => {
     const database: DatabaseServiceShape = createDatabase();
-    await finishedJob(database, "https://receiver.test/hook");
+    await finishedJob(database, ReceiverUrl);
     const repository: CallbackRepositoryShape = createCallbackRepository(
       database.database,
     );
@@ -340,7 +390,7 @@ describe("the callback sender", (): void => {
 
   test("reclaims a row whose lease expired, so a dead sender does not strand it", async (): Promise<void> => {
     const database: DatabaseServiceShape = createDatabase();
-    await finishedJob(database, "https://receiver.test/hook");
+    await finishedJob(database, ReceiverUrl);
     const repository: CallbackRepositoryShape = createCallbackRepository(
       database.database,
     );

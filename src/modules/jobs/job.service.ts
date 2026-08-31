@@ -13,6 +13,7 @@ import { ServiceTag } from "@app/core/runtime/service.constants";
 import { RateLimiter } from "@app/core/security/rate-limit.service";
 import { InputRepository } from "@app/infrastructure/database/repository/input-repository.service";
 import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { isDeliverable } from "@app/infrastructure/notifier/notifier-target.helpers";
 import {
   AdmissionKind,
   JobAdmission,
@@ -225,13 +226,29 @@ const getJobResult = (
 const validateCallback = (
   dependencies: JobServiceDependencies,
   request: JobCreateRequest,
-): Effect.Effect<void, InvalidRequestError> =>
-  Predicate.isNullable(request.callbackUrl) ||
-  dependencies.config.callbacks.secret.length > 0
-    ? Effect.void
-    : Effect.fail(
-        new InvalidRequestError({ message: JobMessage.callbackUnavailable }),
-      );
+): Effect.Effect<void, InvalidRequestError> => {
+  const callbackUrl: string | undefined = request.callbackUrl;
+  if (Predicate.isNullable(callbackUrl)) return Effect.void;
+  if (dependencies.config.callbacks.secret.length === 0) {
+    return Effect.fail(
+      new InvalidRequestError({ message: JobMessage.callbackUnavailable }),
+    );
+  }
+  // Checked here so the caller learns their URL is refused while they are
+  // still holding the connection. It is checked again before each delivery,
+  // because a name that resolves publicly now can resolve to loopback later
+  // and only the later check actually protects anything.
+  return isDeliverable(callbackUrl, dependencies.config.callbacks).pipe(
+    Effect.flatMap(
+      (allowed: boolean): Effect.Effect<void, InvalidRequestError> =>
+        allowed
+          ? Effect.void
+          : Effect.fail(
+              new InvalidRequestError({ message: JobMessage.callbackRefused }),
+            ),
+    ),
+  );
+};
 
 /**
  * Applies every admission check a request has to pass before it is queued.

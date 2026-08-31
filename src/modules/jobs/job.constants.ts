@@ -115,6 +115,10 @@ const CallbackUrlProtocol = {
 const JobMessage = {
   alreadyTerminal: "job is already terminal",
   batchExceeded: "requested image count exceeds the configured limit",
+  callbackRefused:
+    "callbackUrl must be an https address that resolves to a public host. " +
+    "The platform makes this request itself, so it will not be pointed at " +
+    "an internal one.",
   callbackUnavailable:
     "this deployment cannot sign callbacks, so it will not accept a job that " +
     "asks for one. Poll the job instead, or configure a signing secret.",

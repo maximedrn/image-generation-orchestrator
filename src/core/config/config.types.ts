@@ -38,6 +38,7 @@ interface QueueConfig {
  * is refused rather than accepted and silently never answered.
  */
 interface CallbacksConfig {
+  readonly allowInsecure: boolean;
   readonly keyId: string;
   readonly maxAttempts: number;
   readonly pollIntervalMs: number;
