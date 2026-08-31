@@ -32,6 +32,13 @@ server:
   bodyLimitBytes: 1048576
 security:
   auth: "bearer"
+callbacks:
+  keyId: "v1"
+  maxAttempts: 3
+  pollIntervalMs: 50
+  publicBaseUrl: "https://results.test"
+  retryBackoffSeconds: 1
+  timeoutSeconds: 5
 storage:
   inputRetentionHours: 24
   root: "${TestTempRoot}/platform-wiring"

@@ -35,6 +35,7 @@ import {
   createPlatformConfigFixture,
   createTestDatabase,
   getFirstEngineFixture,
+  TestCallback,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
 import { TestInstant, TestTempRoot } from "@test/fixtures/test.constants";
@@ -115,6 +116,7 @@ describe("dispatcher recovery lease fencing", (): void => {
     database = createTestDatabase();
     const baseRepository: JobRepositoryShape = createJobRepository(
       database.database,
+      TestCallback.publicBaseUrl,
     );
     const queued: Job = createJobFixture("lease-loss-job");
     await Effect.runPromise(baseRepository.createIfCapacity(queued, 10));

@@ -29,6 +29,24 @@ interface QueueConfig {
   readonly recoveryIntervalSeconds: number;
 }
 
+/**
+ * Terminal callback delivery configuration.
+ *
+ * `secret` is empty when the deployment has none. That is a supported state
+ * rather than a broken one -- a platform nobody asks to be called back by does
+ * not need a signing key -- and it is why a submission carrying a callback URL
+ * is refused rather than accepted and silently never answered.
+ */
+interface CallbacksConfig {
+  readonly keyId: string;
+  readonly maxAttempts: number;
+  readonly pollIntervalMs: number;
+  readonly publicBaseUrl: string;
+  readonly retryBackoffSeconds: number;
+  readonly secret: string;
+  readonly timeoutSeconds: number;
+}
+
 /** Public request guardrails. */
 interface LimitsConfig {
   readonly maxBatch: number;
@@ -102,6 +120,7 @@ interface ModelsConfig {
 
 /** Fully decoded, immutable application configuration. */
 interface PlatformConfig {
+  readonly callbacks: CallbacksConfig;
   readonly catalog: CatalogConfig;
   readonly engines: readonly EngineConfig[];
   readonly limits: LimitsConfig;
@@ -117,6 +136,7 @@ interface PlatformConfig {
 /** Environment overrides applied on top of the decoded YAML document. */
 interface ConfigOverlay {
   readonly apiKey: string;
+  readonly callbackSecret: string;
   readonly engineBackend?: EngineBackendValue;
   readonly engineUrl?: string;
   readonly modelDirectory: string;
@@ -138,6 +158,7 @@ type ModelFeatureValue = (typeof ModelFeature)[keyof typeof ModelFeature];
 
 export type {
   AuthModeValue,
+  CallbacksConfig,
   CatalogConfig,
   CircuitBreakerConfig,
   ConfigOverlay,

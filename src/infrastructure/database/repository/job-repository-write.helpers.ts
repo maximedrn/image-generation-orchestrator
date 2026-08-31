@@ -15,6 +15,7 @@ import type {
   PlatformDatabase,
   PlatformTransaction,
 } from "@app/infrastructure/database/database.types";
+import { enqueueDelivery } from "@app/infrastructure/database/repository/callback-repository.helpers";
 import {
   decodeOptionalJobRow,
   runDatabase,
@@ -225,6 +226,7 @@ const createJobIfCapacity = (
           .insert(jobs)
           .values({
             attempt: job.attempt,
+            callbackUrl: job.request.callbackUrl ?? null,
             cancelRequested: job.cancelRequested,
             cost: job.cost,
             createdAt: job.createdAt,
@@ -364,26 +366,54 @@ const recordJobProgress = (
  * Only the fields present in the transition reach the SET clause, so unrelated
  * metadata is preserved without any conditional SQL.
  *
+ * When the transition ends the job and the job asked to be told, the callback
+ * it owes is written here, in this transaction. This is the single place every
+ * terminal path passes through -- success, engine failure, storage failure,
+ * remote cancellation and exhausted retries all arrive here -- so putting the
+ * enqueue at the five call sites instead would be five chances to forget one.
+ * Doing it in the same transaction is what makes it impossible for a job to end
+ * without its caller being owed the news.
+ *
  * @param {PlatformDatabase} database - Typed Drizzle database.
+ * @param {string} publicBaseUrl - Address a receiver reaches results at.
  * @param {JobTransition} transition - Requested domain transition.
  * @returns {Effect.Effect<Option.Option<Job>, DatabaseError>} Updated job.
  */
 const transitionJob = (
   database: PlatformDatabase,
+  publicBaseUrl: string,
   transition: JobTransition,
 ): Effect.Effect<Option.Option<Job>, DatabaseError> =>
   canTransitionJob(transition.from, transition.to)
     ? writeReturningJob(
         DatabaseMessage.transitionJob,
         (nowIso: string): JobRow | undefined =>
-          database
-            .update(jobs)
-            .set(toJobUpdate(transition, nowIso))
-            .where(
-              and(eq(jobs.id, transition.id), eq(jobs.status, transition.from)),
-            )
-            .returning()
-            .get(),
+          database.transaction((transaction): JobRow | undefined => {
+            const row: JobRow | undefined = transaction
+              .update(jobs)
+              .set(toJobUpdate(transition, nowIso))
+              .where(
+                and(
+                  eq(jobs.id, transition.id),
+                  eq(jobs.status, transition.from),
+                ),
+              )
+              .returning()
+              .get();
+            if (Predicate.isNullable(row)) return undefined;
+            enqueueDelivery(
+              transaction,
+              {
+                callbackUrl: row.callbackUrl,
+                errorMessage: row.errorMessage,
+                id: row.id,
+                status: transition.to,
+              },
+              nowIso,
+              publicBaseUrl,
+            );
+            return row;
+          }),
       )
     : Effect.succeed(Option.none<Job>());
 

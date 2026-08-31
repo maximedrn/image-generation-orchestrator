@@ -49,6 +49,7 @@ import {
   createPlatformConfigFixture,
   createTestDatabase,
   getFirstEngineFixture,
+  TestCallback,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
 import {
@@ -78,7 +79,10 @@ interface RunningJobFixture {
  */
 const createRunningJobFixture = async (): Promise<RunningJobFixture> => {
   const database: DatabaseServiceShape = createTestDatabase();
-  const repository: JobRepositoryShape = createJobRepository(database.database);
+  const repository: JobRepositoryShape = createJobRepository(
+    database.database,
+    TestCallback.publicBaseUrl,
+  );
   const queuedJob: Job = createJobFixture("restart-job");
   await Effect.runPromise(repository.createIfCapacity(queuedJob, 10));
   await Effect.runPromise(

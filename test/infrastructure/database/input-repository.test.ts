@@ -11,6 +11,7 @@ import {
   createInputImageFixture,
   createJobFixture,
   createTestDatabase,
+  TestCallback,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
 import { TestInstant } from "@test/fixtures/test.constants";
@@ -35,7 +36,7 @@ const openRegistry = (): RegistryFixture => {
   OpenDatabases.push(database);
   return {
     inputs: createInputRepository(database.database),
-    jobs: createJobRepository(database.database),
+    jobs: createJobRepository(database.database, TestCallback.publicBaseUrl),
   };
 };
 

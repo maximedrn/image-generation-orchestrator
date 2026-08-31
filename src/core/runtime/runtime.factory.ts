@@ -8,12 +8,14 @@ import type {
 import { RateLimiter } from "@app/core/security/rate-limit.service";
 import { SecurityService } from "@app/core/security/security.service";
 import { DatabaseService } from "@app/infrastructure/database/database.service";
+import { CallbackRepository } from "@app/infrastructure/database/repository/callback-repository.service";
 import { InputRepository } from "@app/infrastructure/database/repository/input-repository.service";
 import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
 import { Dispatcher } from "@app/infrastructure/dispatcher/dispatcher.service";
 import { EngineCatalog } from "@app/infrastructure/engine/catalog/engine-catalog.service";
 import { EngineGateway } from "@app/infrastructure/engine/engine.service";
 import { EnginePool } from "@app/infrastructure/engine/pool/engine-pool.service";
+import { Notifier } from "@app/infrastructure/notifier/notifier.service";
 import { InputStorage } from "@app/infrastructure/storage/input-storage.service";
 import { ResultStorage } from "@app/infrastructure/storage/storage.service";
 import { ImageService } from "@app/modules/images/image.service";
@@ -26,6 +28,7 @@ import { Layer, ManagedRuntime } from "effect";
 
 /** Every infrastructure port exposed to application services. */
 type PortContext =
+  | CallbackRepository
   | EngineCatalog
   | EngineGateway
   | EnginePool
@@ -54,21 +57,24 @@ const createPlatformLayer = (
 /**
  * Builds the persistence ports, honouring the optional test adapters.
  *
- * Both repositories share one database connection, so the database layer is
- * provided once here rather than twice by the caller.
+ * All three repositories share one database connection, so the database layer
+ * is provided once here rather than three times by the caller. It is also what
+ * makes the callback a terminal transition owes writable in that transition's
+ * own transaction.
  *
  * @param {RuntimeAdapterLayers} adapters - Optional replacement infrastructure.
- * @returns {Layer.Layer<InputRepository | JobRepository, never, ConfigService | FileSystem>} Repository layer.
+ * @returns {Layer.Layer<CallbackRepository | InputRepository | JobRepository, never, ConfigService | FileSystem>} Repository layer.
  */
 const createRepositoryLayer = (
   adapters: RuntimeAdapterLayers,
 ): Layer.Layer<
-  InputRepository | JobRepository,
+  CallbackRepository | InputRepository | JobRepository,
   never,
   ConfigService | FileSystem
 > =>
   Layer.orDie(
     Layer.mergeAll(
+      adapters.callbackRepository ?? CallbackRepository.Default,
       adapters.inputRepository ?? InputRepository.Default,
       adapters.jobRepository ?? JobRepository.Default,
     ).pipe(Layer.provide(DatabaseService.Default)),
@@ -134,12 +140,19 @@ const createAppLayer = (
   const models: Layer.Layer<ModelService> = ModelService.Default.pipe(
     Layer.provide(foundation),
   );
-  const services: Layer.Layer<Dispatcher | ImageService | JobService> =
-    Layer.mergeAll(
-      Dispatcher.Default,
-      ImageService.Default,
-      JobService.Default,
-    ).pipe(Layer.provide(Layer.merge(foundation, models)));
+  const services: Layer.Layer<
+    Dispatcher | ImageService | JobService | Notifier
+  > = Layer.mergeAll(
+    Dispatcher.Default,
+    ImageService.Default,
+    JobService.Default,
+    Notifier.Default,
+  ).pipe(
+    Layer.provide(Layer.merge(foundation, models)),
+    // The sender is the second service that talks HTTP, after the engine
+    // gateway, so the platform adapters have to reach this layer too.
+    Layer.provide(createPlatformLayer(config)),
+  );
   return Layer.mergeAll(configLayer, ports, models, services).pipe(Layer.orDie);
 };
 

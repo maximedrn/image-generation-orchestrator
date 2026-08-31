@@ -1,4 +1,9 @@
-import { JobSchemaLimits, OutputFormat } from "@app/modules/jobs/job.constants";
+import {
+  CallbackUrlProtocol,
+  JobMessage,
+  JobSchemaLimits,
+  OutputFormat,
+} from "@app/modules/jobs/job.constants";
 import type {
   JobGuidance,
   JobHires,
@@ -9,7 +14,7 @@ import {
   JobIpAdapterSchema,
   JobReferenceImagesSchema,
 } from "@app/modules/jobs/job-conditioning.schema";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 
 /**
  * Sampling fragments of the public generation request, and the common fields.
@@ -68,6 +73,27 @@ const JobHiresSchema: Schema.Schema<JobHires> = Schema.Struct({
 });
 
 /**
+ * Absolute HTTP(S) URL the platform is willing to call back.
+ *
+ * Parsed rather than pattern-matched, because a regular expression that accepts
+ * URLs is a regular expression that eventually accepts something else. The
+ * scheme is then checked against a list: the platform issues this request
+ * itself, so an unrestricted one would turn a submission into an instruction to
+ * fetch whatever the caller names.
+ */
+const CallbackUrlSchema: Schema.Schema<string> = Schema.String.pipe(
+  Schema.filter((candidate: string): boolean | string =>
+    Option.match(Option.fromNullable(URL.parse(candidate)), {
+      onNone: (): boolean | string => JobMessage.callbackUrlInvalid,
+      onSome: (parsed: URL): boolean | string =>
+        Object.values(CallbackUrlProtocol).some(
+          (protocol: string): boolean => protocol === parsed.protocol,
+        ) || JobMessage.callbackUrlInvalid,
+    }),
+  ),
+);
+
+/**
  * Fields shared by every mode, spread into each member of the request union.
  *
  * Kept as a plain record rather than a schema so the members stay flat structs:
@@ -75,6 +101,9 @@ const JobHiresSchema: Schema.Schema<JobHires> = Schema.Struct({
  * public contract.
  */
 const JobCommonFields = {
+  // Where the terminal outcome is delivered. Absent means the caller intends to
+  // poll, which stays a first-class way to use the platform.
+  callbackUrl: Schema.optionalWith(CallbackUrlSchema, { exact: true }),
   cfgScale: Schema.Number.pipe(
     Schema.between(JobSchemaLimits.cfgScaleMin, JobSchemaLimits.cfgScaleMax),
   ),

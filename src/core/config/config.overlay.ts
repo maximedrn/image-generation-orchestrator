@@ -141,6 +141,19 @@ const apiKeyConfig = (decoded: PlatformConfigFile): Config.Config<string> =>
       );
 
 /**
+ * Reads the callback signing secret, which every deployment may omit.
+ *
+ * Empty is a supported answer, unlike the bearer key: a platform nobody asks
+ * to be called back by has nothing to sign. The refusal happens per request,
+ * at admission, where the caller who asked can be told.
+ *
+ * @returns {Config.Config<string>} Resolved secret, empty when unset.
+ */
+const callbackSecretConfig: Config.Config<string> = Config.redacted(
+  ConfigEnvironment.callbackSecret,
+).pipe(Config.map(Redacted.value), Config.withDefault(""));
+
+/**
  * Reads every environment override applied on top of the YAML document.
  *
  * @param {PlatformConfigFile} decoded - Structurally validated YAML document.
@@ -153,6 +166,7 @@ const readConfigOverlay = (
 ): Effect.Effect<ConfigOverlay, ConfigError> =>
   Config.all([
     apiKeyConfig(decoded),
+    callbackSecretConfig,
     backendConfig,
     Config.option(Config.string(ConfigEnvironment.engineUrl)),
     Config.string(ConfigEnvironment.modelDirectory).pipe(
@@ -164,6 +178,7 @@ const readConfigOverlay = (
     Effect.map(
       ([
         apiKey,
+        callbackSecret,
         engineBackend,
         engineUrl,
         modelDirectory,
@@ -171,6 +186,7 @@ const readConfigOverlay = (
         port,
       ]): ConfigOverlay => ({
         apiKey,
+        callbackSecret,
         ...Option.match(engineBackend, {
           onNone: (): Record<string, never> => ({}),
           onSome: (
@@ -202,4 +218,9 @@ const readConfigOverlay = (
     ),
   );
 
-export { createEnvironmentProvider, modelFileName, readConfigOverlay };
+export {
+  callbackSecretConfig,
+  createEnvironmentProvider,
+  modelFileName,
+  readConfigOverlay,
+};

@@ -8,11 +8,17 @@ import { Predicate } from "effect";
  * controls it, and reusing one for different work is a thing that happens. The
  * hash is what distinguishes them, so what goes into it is the whole decision.
  *
- * Everything in the request body is material. A generation is defined entirely
- * by what was asked for -- model, prompt, dimensions, seed, sampler, the
- * referenced images -- and there is no field a caller can honestly change while
- * meaning the same job. That is what makes this simpler than the segmentation
- * service's equivalent, which has to exclude a callback URL.
+ * Everything that describes the generation is material -- model, prompt,
+ * dimensions, seed, sampler, the referenced images. Change any of them and you
+ * are asking for a different image, which is a conflict rather than a retry.
+ *
+ * `callbackUrl` is excluded, for the same reason the segmentation service
+ * excludes its own. It is the one field a caller can honestly change between
+ * attempts -- a first try aimed at a receiver that has since moved, a retry
+ * aimed at the new one -- and treating that as a conflict would refuse the
+ * retry the mechanism exists to allow. The consequence is worth naming: a
+ * replay answers with the first job, so the *first* callback URL is the one
+ * that gets the result.
  *
  * Keys are sorted before serializing, so two bodies that differ only in the
  * order JSON happened to arrive in hash the same. A client library that
@@ -49,6 +55,27 @@ const canonical = (value: unknown): unknown => {
   );
 };
 
+/** Request fields deliberately kept out of the digest. */
+const ExcludedField = {
+  callbackUrl: "callbackUrl",
+} as const;
+
+/**
+ * Drops the fields a retry is allowed to differ in.
+ *
+ * @param {JobCreateRequest} request - Request decoded at the boundary.
+ * @returns {Record<string, unknown>} The request without its excluded fields.
+ */
+const material = (request: JobCreateRequest): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(request).filter(
+      ([key]: [string, unknown]): boolean =>
+        !Object.values(ExcludedField).some(
+          (excluded: string): boolean => excluded === key,
+        ),
+    ),
+  );
+
 /**
  * Digests the parts of a request that make it the request it is.
  *
@@ -57,7 +84,7 @@ const canonical = (value: unknown): unknown => {
  */
 const requestHash = (request: JobCreateRequest): string =>
   new Bun.CryptoHasher(HashSettings.algorithm)
-    .update(JSON.stringify(canonical(request)))
+    .update(JSON.stringify(canonical(material(request))))
     .digest(HashSettings.encoding);
 
-export { canonical, HashSettings, requestHash };
+export { canonical, ExcludedField, HashSettings, material, requestHash };

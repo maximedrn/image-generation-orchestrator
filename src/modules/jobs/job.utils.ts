@@ -29,6 +29,19 @@ const JobTransitions: Readonly<
 };
 
 /**
+ * Whether a status is one a job never leaves.
+ *
+ * Derived from the transition table rather than listed again: a status with
+ * nowhere to go is exactly what terminal means, and a second list would be one
+ * more place to forget when a status is added.
+ *
+ * @param {JobStatusValue} status - Status to classify.
+ * @returns {boolean} Whether the job is finished.
+ */
+const isTerminalJobStatus = (status: JobStatusValue): boolean =>
+  JobTransitions[status].length === 0;
+
+/**
  * Reads the conditioning mode of a request, absent meaning text-to-image.
  *
  * @param {JobCreateRequest} request - Fully decoded request.
@@ -122,6 +135,7 @@ export {
   computeHiresCost,
   computeJobCost,
   hiresScale,
+  isTerminalJobStatus,
   JobTransitions,
   jobMode,
   referencedImageIds,

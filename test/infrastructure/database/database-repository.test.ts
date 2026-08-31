@@ -12,6 +12,7 @@ import type { Admission, Job, JobResult } from "@app/modules/jobs/job.types";
 import {
   createJobFixture,
   createTestDatabase,
+  TestCallback,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
 import { TestInstant, TestTempRoot } from "@test/fixtures/test.constants";
@@ -52,6 +53,7 @@ describe("SQLite job repository transitions", (): void => {
   test("admits, claims and transitions a durable job", async (): Promise<void> => {
     const repository: JobRepositoryShape = createJobRepository(
       createDatabase().database,
+      TestCallback.publicBaseUrl,
     );
     const job: Job = createJobFixture("job-repository-1");
     const admitted: Admission = await Effect.runPromise(
@@ -82,6 +84,7 @@ describe("SQLite job repository capacity", (): void => {
   test("enforces queued capacity atomically", async (): Promise<void> => {
     const repository: JobRepositoryShape = createJobRepository(
       createDatabase().database,
+      TestCallback.publicBaseUrl,
     );
     const firstAccepted: Admission = await Effect.runPromise(
       repository.createIfCapacity(createJobFixture("a"), 1),
@@ -98,6 +101,7 @@ describe("SQLite job repository results", (): void => {
   test("persists a complete result batch", async (): Promise<void> => {
     const repository: JobRepositoryShape = createJobRepository(
       createDatabase().database,
+      TestCallback.publicBaseUrl,
     );
     const job: Job = createJobFixture("result-batch-job");
     await Effect.runPromise(repository.createIfCapacity(job, 10));
@@ -130,6 +134,7 @@ describe("SQLite job repository recovery", (): void => {
   test("preserves remote metadata for restart recovery", async (): Promise<void> => {
     const repository: JobRepositoryShape = createJobRepository(
       createDatabase().database,
+      TestCallback.publicBaseUrl,
     );
     const job: Job = createJobFixture("recoverable-job");
     await Effect.runPromise(repository.createIfCapacity(job, 10));
@@ -159,6 +164,7 @@ describe("SQLite job repository cancellation", (): void => {
   test("atomically cancels queued work", async (): Promise<void> => {
     const repository: JobRepositoryShape = createJobRepository(
       createDatabase().database,
+      TestCallback.publicBaseUrl,
     );
     const job: Job = createJobFixture("queued-cancellation");
     await Effect.runPromise(repository.createIfCapacity(job, 10));
@@ -175,6 +181,7 @@ describe("SQLite job repository cancellation", (): void => {
   test("marks already-running work without changing its status", async (): Promise<void> => {
     const repository: JobRepositoryShape = createJobRepository(
       createDatabase().database,
+      TestCallback.publicBaseUrl,
     );
     const job: Job = createJobFixture("running-cancellation");
     await Effect.runPromise(repository.createIfCapacity(job, 10));
@@ -194,6 +201,7 @@ describe("SQLite job repository concurrency bounds", (): void => {
   test("never admits more queued jobs than capacity under concurrent pressure", async (): Promise<void> => {
     const repository: JobRepositoryShape = createJobRepository(
       createDatabase().database,
+      TestCallback.publicBaseUrl,
     );
     const jobs: readonly Job[] = Array.from(
       { length: ConcurrentAdmissionRequestCount },
@@ -219,6 +227,7 @@ describe("SQLite job repository concurrency bounds", (): void => {
   test("never claims more running jobs than the global running bound", async (): Promise<void> => {
     const repository: JobRepositoryShape = createJobRepository(
       createDatabase().database,
+      TestCallback.publicBaseUrl,
     );
     const jobs: readonly Job[] = Array.from(
       { length: ConcurrentClaimRequestCount },
