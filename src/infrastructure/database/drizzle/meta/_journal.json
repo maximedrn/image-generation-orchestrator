@@ -43,6 +43,13 @@
       "when": 1788109460447,
       "tag": "0005_durable_callbacks",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1788282260447,
+      "tag": "0006_scoped_idempotency",
+      "breakpoints": true
     }
   ]
 }

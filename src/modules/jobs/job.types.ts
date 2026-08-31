@@ -193,10 +193,17 @@ interface JobTransition {
   readonly to: JobStatusValue;
 }
 
-/** The caller's claim that this submission is one they already made. */
+/**
+ * The caller's claim that this submission is one they already made.
+ *
+ * `scope` is who is claiming it, not what they claimed. The key alone is the
+ * caller's to choose, so two callers picking the same string would otherwise
+ * share one ledger entry -- and the second would be handed the first's job.
+ */
 interface IdempotentRequest {
   readonly key: string;
   readonly requestHash: string;
+  readonly scope: string;
 }
 
 /**

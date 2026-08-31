@@ -7,6 +7,7 @@ import {
 import { HttpEffectService } from "@app/core/http/http-effect.service";
 import { SchemaValidationPipe } from "@app/core/http/schema-validation.pipe";
 import { BearerAuthGuard } from "@app/core/security/bearer-auth.guard";
+import { principalDigest } from "@app/core/security/security.service";
 import { JobMessage } from "@app/modules/jobs/job.constants";
 import type {
   JobServiceError,
@@ -54,6 +55,8 @@ class JobController {
    *
    * @param {JobCreateRequest} body - Request body decoded at the boundary.
    * @param {string} clientIp - Caller address used only for rate limiting.
+   * @param {string | undefined} authorization - Credential, used only to name
+   *   the caller the idempotency key belongs to.
    * @param {string | undefined} idempotencyKey - Caller's retry key, when sent.
    * @returns {Promise<JobResponse>} Newly queued job, or the one an identical
    *   earlier submission created.
@@ -69,6 +72,7 @@ class JobController {
     )
     body: JobCreateRequest,
     @ClientIp() clientIp: string,
+    @Headers(HttpHeader.authorization) authorization?: string,
     @Headers(HttpHeader.idempotencyKey) idempotencyKey?: string,
   ): Promise<JobResponse> {
     // The hash is computed here, at the boundary, from the body as decoded.
@@ -79,7 +83,13 @@ class JobController {
       idempotencyKey,
     )
       ? undefined
-      : { key: idempotencyKey, requestHash: requestHash(body) };
+      : {
+          key: idempotencyKey,
+          requestHash: requestHash(body),
+          // Who is claiming the key, so one caller's choice of string cannot
+          // answer another caller's submission.
+          scope: principalDigest(authorization),
+        };
     return this.#httpEffect.run(
       Effect.flatMap(
         JobService,

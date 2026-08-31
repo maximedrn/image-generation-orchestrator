@@ -37,12 +37,22 @@ const InitialCancelRequested: boolean = false;
  * the requests behind them are never compared -- so neither has to be stored a
  * second time.
  */
-const idempotencyKeys = sqliteTable(TableName.idempotency, {
-  createdAt: text(IdempotencyColumn.createdAt).notNull(),
-  jobId: text(IdempotencyColumn.jobId).notNull(),
-  key: text(IdempotencyColumn.key).primaryKey(),
-  requestHash: text(IdempotencyColumn.requestHash).notNull(),
-});
+const idempotencyKeys = sqliteTable(
+  TableName.idempotency,
+  {
+    createdAt: text(IdempotencyColumn.createdAt).notNull(),
+    jobId: text(IdempotencyColumn.jobId).notNull(),
+    key: text(IdempotencyColumn.key).notNull(),
+    requestHash: text(IdempotencyColumn.requestHash).notNull(),
+    // Who the key belongs to, as a digest of the credential they presented.
+    // Part of the primary key, so one caller's key cannot answer another
+    // caller's submission -- which today is a distinction without a
+    // difference, because the platform has a single shared credential, and
+    // the day it does not is the day this stops being free to have.
+    scope: text(IdempotencyColumn.scope).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.scope, table.key] })],
+);
 
 /**
  * Terminal outcomes owed to a caller, one row per job that asked to be told.

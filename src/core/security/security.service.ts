@@ -63,6 +63,26 @@ const extractBearerToken = (
   );
 
 /**
+ * Names the caller behind a request, without keeping what they presented.
+ *
+ * A digest of the bearer token, so anything scoped by it is scoped by identity
+ * rather than by a string the caller chose. Today the platform has one shared
+ * credential and this is one value; the day it does not, the scoping it feeds
+ * starts isolating without anything else having to change.
+ *
+ * A request with no credential -- which only reaches here when auth is off --
+ * gets a fixed name rather than an empty one, so the scope is never blank.
+ *
+ * @param {string | undefined} authorizationHeader - Authorization header value.
+ * @returns {string} Stable identifier for the caller.
+ */
+const principalDigest = (authorizationHeader: string | undefined): string =>
+  Option.match(extractBearerToken(authorizationHeader), {
+    onNone: (): string => BearerAuth.anonymousPrincipal,
+    onSome: hashSecret,
+  });
+
+/**
  * Builds authentication policy from the resolved security configuration.
  *
  * @param {SecurityConfig} config - Resolved auth mode and in-memory key.
@@ -113,5 +133,6 @@ export {
   constantTimeSecretEquals,
   createSecurityService,
   extractBearerToken,
+  principalDigest,
   SecurityService,
 };

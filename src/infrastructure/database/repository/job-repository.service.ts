@@ -6,6 +6,7 @@ import type {
   DatabaseServiceShape,
   PlatformDatabase,
 } from "@app/infrastructure/database/database.types";
+import { createJobIfCapacity } from "@app/infrastructure/database/repository/job-admission.helpers";
 import {
   countQueuedJobs,
   getJobById,
@@ -18,7 +19,6 @@ import {
 import {
   bindRemoteJob,
   claimQueuedJob,
-  createJobIfCapacity,
   recordJobProgress,
   renewJobLease,
   requestJobCancellation,

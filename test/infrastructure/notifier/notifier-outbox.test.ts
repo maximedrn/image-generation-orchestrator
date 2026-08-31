@@ -5,7 +5,7 @@ import type { DatabaseServiceShape } from "@app/infrastructure/database/database
 import { createJobRepository } from "@app/infrastructure/database/repository/job-repository.service";
 import { DeliveryState } from "@app/infrastructure/notifier/notifier.constants";
 import type { CallbackPayload } from "@app/infrastructure/notifier/notifier.types";
-import { JobStatus } from "@app/modules/jobs/job.constants";
+import { JobMessage, JobStatus } from "@app/modules/jobs/job.constants";
 import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
 import type { Job, JobResult } from "@app/modules/jobs/job.types";
 import {
@@ -206,7 +206,7 @@ describe("callbacks owed by a terminal transition", (): void => {
     expect(payload.eventId).toBe(stored[0]?.eventId ?? "");
   });
 
-  test("carries the failure reason when the job failed", async (): Promise<void> => {
+  test("reports a failure in the same words the polling API uses", async (): Promise<void> => {
     const database: DatabaseServiceShape = createDatabase();
     const repository: JobRepositoryShape = createJobRepository(
       database.database,
@@ -227,8 +227,12 @@ describe("callbacks owed by a terminal transition", (): void => {
     const payload: CallbackPayload = JSON.parse(
       storedDeliveries(database)[0]?.payloadJson ?? "{}",
     ) as CallbackPayload;
+    // The engine's own message is written for an operator reading a log. A
+    // caller should not learn more about the platform's internals by asking to
+    // be told than by asking.
     expect(payload.type).toBe(JobStatus.failed);
-    expect(payload.error).toBe("the engine gave up");
+    expect(payload.error).toBe(JobMessage.generationFailed);
+    expect(payload.error).not.toContain("the engine gave up");
     expect(payload.resultUrls).toBeUndefined();
   });
 
