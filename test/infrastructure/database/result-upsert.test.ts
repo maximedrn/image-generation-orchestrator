@@ -6,6 +6,7 @@ import type { Job, JobResult } from "@app/modules/jobs/job.types";
 import {
   createJobFixture,
   createTestDatabase,
+  TestCallback,
 } from "@test/fixtures/platform.fixture";
 import { TestArtefact, TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect } from "effect";
@@ -15,6 +16,7 @@ describe("result upsert", (): void => {
     const database: DatabaseServiceShape = createTestDatabase();
     const repository: JobRepositoryShape = createJobRepository(
       database.database,
+      TestCallback.publicBaseUrl,
     );
     const job: Job = createJobFixture("upsert-job");
     await Effect.runPromise(repository.createIfCapacity(job, 10));

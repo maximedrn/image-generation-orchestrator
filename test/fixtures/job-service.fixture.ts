@@ -16,7 +16,10 @@ import {
   createMemoryInputRepository,
   type MemoryInputRegistry,
 } from "@test/fixtures/input.fixture";
-import { createTestDatabase } from "@test/fixtures/platform.fixture";
+import {
+  createTestDatabase,
+  TestCallback,
+} from "@test/fixtures/platform.fixture";
 import { Effect } from "effect";
 
 /** One job service plus everything a scenario needs to inspect it. */
@@ -49,6 +52,7 @@ const createJobServiceFixture = (
     const database: DatabaseServiceShape = createTestDatabase();
     const repository: JobRepositoryShape = createJobRepository(
       database.database,
+      TestCallback.publicBaseUrl,
     );
     const registry: MemoryInputRegistry = createMemoryInputRepository(
       options.images ?? [],

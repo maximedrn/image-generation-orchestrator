@@ -1,4 +1,5 @@
 import {
+  CallbackColumn,
   ColumnMode,
   IdempotencyColumn,
   IndexName,
@@ -15,6 +16,7 @@ import {
   primaryKey,
   sqliteTable,
   text,
+  uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
 /** Attempt counter carried by a freshly admitted job. */
@@ -42,11 +44,60 @@ const idempotencyKeys = sqliteTable(TableName.idempotency, {
   requestHash: text(IdempotencyColumn.requestHash).notNull(),
 });
 
+/**
+ * Terminal outcomes owed to a caller, one row per job that asked to be told.
+ *
+ * The row is the durable intent. It is written in the same transaction as the
+ * transition that made the job terminal, so a crash between "the job failed"
+ * and "the caller was told" cannot happen: either both are committed or
+ * neither is. A sender process reads this table and is the only thing that
+ * talks to the network.
+ *
+ * The payload is frozen here rather than rebuilt per attempt. What the caller
+ * is owed is the outcome as it stood when the job ended, and rebuilding it
+ * later would let a retention pass that removed a result quietly change the
+ * body between attempt one and attempt four.
+ */
+const callbackDeliveries = sqliteTable(
+  TableName.callbacks,
+  {
+    attempt: integer(CallbackColumn.attempt).notNull().default(InitialAttempt),
+    // Held by whichever sender is mid-flight. A row whose lease has expired is
+    // claimable again, which is what makes a sender that died mid-POST
+    // recoverable rather than a permanently stuck row.
+    claimedUntil: text(CallbackColumn.claimedUntil),
+    createdAt: text(CallbackColumn.createdAt).notNull(),
+    // The identifier inside the signed body. Minted once, reused by every
+    // attempt: the receiver deduplicates on it, so a retry carrying a fresh one
+    // would be admitted as new work and settle the same job twice.
+    eventId: text(CallbackColumn.eventId).primaryKey(),
+    jobId: text(CallbackColumn.jobId).notNull(),
+    lastError: text(CallbackColumn.lastError),
+    nextAttemptAt: text(CallbackColumn.nextAttemptAt).notNull(),
+    payloadJson: text(CallbackColumn.payloadJson).notNull(),
+    state: text(CallbackColumn.state).notNull(),
+    updatedAt: text(CallbackColumn.updatedAt).notNull(),
+    url: text(CallbackColumn.url).notNull(),
+  },
+  (table) => [
+    index(IndexName.callbacksDue).on(table.state, table.nextAttemptAt),
+    // A job has exactly one terminal outcome, so it is owed exactly one
+    // callback. Declared unique so that guarantee is the database's rather than
+    // a property of every caller remembering to check.
+    uniqueIndex(IndexName.callbacksJob).on(table.jobId),
+  ],
+);
+
 /** Durable job queue. One row per admitted generation request. */
 const jobs = sqliteTable(
   TableName.jobs,
   {
     attempt: integer(JobColumn.attempt).notNull().default(InitialAttempt),
+    // Copied out of the request at admission rather than read back out of it.
+    // The transition that ends a job already returns this row, so keeping the
+    // URL here is what lets it decide whether anything is owed without
+    // decoding a stored request body on the write path.
+    callbackUrl: text(JobColumn.callbackUrl),
     cancelRequested: integer(JobColumn.cancelRequested, {
       mode: ColumnMode.boolean,
     })
@@ -124,6 +175,9 @@ const jobInputs = sqliteTable(
   ],
 );
 
+/** Raw callback delivery row exactly as Drizzle selects it. */
+type CallbackRow = typeof callbackDeliveries.$inferSelect;
+
 /** Raw input image row exactly as Drizzle selects it. */
 type InputRow = typeof inputs.$inferSelect;
 
@@ -133,5 +187,12 @@ type JobRow = typeof jobs.$inferSelect;
 /** Raw result row exactly as Drizzle selects it. */
 type ResultRow = typeof results.$inferSelect;
 
-export type { InputRow, JobRow, ResultRow };
-export { idempotencyKeys, inputs, jobInputs, jobs, results };
+export type { CallbackRow, InputRow, JobRow, ResultRow };
+export {
+  callbackDeliveries,
+  idempotencyKeys,
+  inputs,
+  jobInputs,
+  jobs,
+  results,
+};

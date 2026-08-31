@@ -35,10 +35,28 @@ describe("request hashing", (): void => {
   });
 
   test("changes when the seed changes", (): void => {
-    // Every field of a generation request is material: there is nothing a
-    // caller can honestly vary while meaning the same job.
+    // Everything describing the generation is material: ask for a different
+    // image and you have made a different request, not a retry.
     const other: JobCreateRequest = { ...JobRequestFixture, seed: 43 };
     expect(requestHash(other)).not.toBe(requestHash(JobRequestFixture));
+  });
+
+  test("ignores the callback URL, so a moved receiver is still a retry", (): void => {
+    // The one field a caller can honestly change between attempts: a first try
+    // aimed at a receiver that has since moved, a retry aimed at the new one.
+    // Treating that as a conflict would refuse the retry idempotency exists to
+    // allow.
+    const moved: JobCreateRequest = {
+      ...JobRequestFixture,
+      callbackUrl: "https://elsewhere.test/hook",
+    };
+    const original: JobCreateRequest = {
+      ...JobRequestFixture,
+      callbackUrl: "https://receiver.test/hook",
+    };
+
+    expect(requestHash(moved)).toBe(requestHash(original));
+    expect(requestHash(moved)).toBe(requestHash(JobRequestFixture));
   });
 
   test("sorts nested objects too, not just the top level", (): void => {

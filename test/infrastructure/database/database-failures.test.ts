@@ -17,6 +17,7 @@ import {
   createJobFixture,
   createPlatformConfigFixture,
   createTestDatabase,
+  TestCallback,
 } from "@test/fixtures/platform.fixture";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
@@ -44,6 +45,7 @@ describe("durable storage failures", (): void => {
     OpenDatabases.push(database);
     const repository: JobRepositoryShape = createJobRepository(
       database.database,
+      TestCallback.publicBaseUrl,
     );
     const job: Job = createJobFixture("corrupt-json");
     await Effect.runPromise(repository.createIfCapacity(job, 10));
@@ -65,6 +67,7 @@ describe("durable storage failures", (): void => {
     OpenDatabases.push(database);
     const repository: JobRepositoryShape = createJobRepository(
       database.database,
+      TestCallback.publicBaseUrl,
     );
     const job: Job = createJobFixture("stale-request");
     await Effect.runPromise(repository.createIfCapacity(job, 10));
@@ -83,6 +86,7 @@ describe("durable storage failures", (): void => {
     OpenDatabases.push(database);
     const repository: JobRepositoryShape = createJobRepository(
       database.database,
+      TestCallback.publicBaseUrl,
     );
     const job: Job = createJobFixture("bad-status");
     await Effect.runPromise(repository.createIfCapacity(job, 10));
@@ -100,7 +104,10 @@ describe("durable storage failures", (): void => {
     const client: Database = new Database(":memory:", { strict: true });
     const database: PlatformDatabase = drizzle({ client, schema });
     migrate(database, { migrationsFolder: DatabaseSettings.migrationsFolder });
-    const repository: JobRepositoryShape = createJobRepository(database);
+    const repository: JobRepositoryShape = createJobRepository(
+      database,
+      TestCallback.publicBaseUrl,
+    );
     client.close();
     const outcome: Either.Either<void, DatabaseError> = await Effect.runPromise(
       Effect.either(repository.ping()),

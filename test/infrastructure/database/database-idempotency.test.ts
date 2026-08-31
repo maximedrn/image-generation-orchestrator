@@ -7,6 +7,7 @@ import type { Admission, IdempotentRequest } from "@app/modules/jobs/job.types";
 import {
   createJobFixture,
   createTestDatabase,
+  TestCallback,
 } from "@test/fixtures/platform.fixture";
 import { Effect } from "effect";
 
@@ -55,6 +56,7 @@ describe("SQLite job repository idempotency", (): void => {
   test("replays the first job for an identical submission", async (): Promise<void> => {
     const repository: JobRepositoryShape = createJobRepository(
       createDatabase().database,
+      TestCallback.publicBaseUrl,
     );
     const claim: IdempotentRequest = {
       key: RetryKey,
@@ -88,6 +90,7 @@ describe("SQLite job repository idempotency", (): void => {
   test("refuses a spent key offered with a different request", async (): Promise<void> => {
     const repository: JobRepositoryShape = createJobRepository(
       createDatabase().database,
+      TestCallback.publicBaseUrl,
     );
     await Effect.runPromise(
       repository.createIfCapacity(createJobFixture("first"), AmpleCapacity, {
@@ -111,6 +114,7 @@ describe("SQLite job repository idempotency", (): void => {
   test("never deduplicates a submission that carried no key", async (): Promise<void> => {
     const repository: JobRepositoryShape = createJobRepository(
       createDatabase().database,
+      TestCallback.publicBaseUrl,
     );
     await Effect.runPromise(
       repository.createIfCapacity(createJobFixture("plain-one"), AmpleCapacity),
@@ -126,6 +130,7 @@ describe("SQLite job repository idempotency", (): void => {
   test("admits one job when identical submissions race", async (): Promise<void> => {
     const repository: JobRepositoryShape = createJobRepository(
       createDatabase().database,
+      TestCallback.publicBaseUrl,
     );
     const claim: IdempotentRequest = {
       key: RetryKey,

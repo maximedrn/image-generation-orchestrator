@@ -35,6 +35,7 @@ import {
   createPlatformConfigFixture,
   createTestDatabase,
   JobRequestFixture,
+  TestCallback,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
 import {
@@ -118,6 +119,7 @@ describe("job service admission", (): void => {
     JobServiceDatabases.push(database);
     const repository: JobRepositoryShape = createJobRepository(
       database.database,
+      TestCallback.publicBaseUrl,
     );
     const queued: Job = createJobFixture("partial-result-job");
     await Effect.runPromise(repository.createIfCapacity(queued, 10));
@@ -242,6 +244,7 @@ describe("job service idempotency", (): void => {
     JobServiceDatabases.push(database);
     const repository: JobRepositoryShape = createJobRepository(
       database.database,
+      TestCallback.publicBaseUrl,
     );
     const job: Job = createJobFixture("cancel-after-success");
     await Effect.runPromise(repository.createIfCapacity(job, 10));

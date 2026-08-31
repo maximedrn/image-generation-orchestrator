@@ -39,6 +39,7 @@ import {
   createPlatformConfigFixture,
   createTestDatabase,
   getFirstEngineFixture,
+  TestCallback,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
 import { TestInstant, TestTempRoot } from "@test/fixtures/test.constants";
@@ -161,6 +162,7 @@ describe("dispatcher polling ownership", (): void => {
     const database: DatabaseServiceShape = createTestDatabase();
     const baseRepository: JobRepositoryShape = createJobRepository(
       database.database,
+      TestCallback.publicBaseUrl,
     );
     const job: Job = await createBoundJob(baseRepository);
     const repository: JobRepositoryShape = {

@@ -3,6 +3,10 @@ import { CapabilityWord } from "@app/core/capability/capability.constants";
 /** Environment variables read directly by the configuration loader. */
 const ConfigEnvironment = {
   apiKey: "PLATFORM_API_KEY",
+  // Absent means this deployment signs nothing, which is why it has no
+  // validation: the platform runs perfectly well without callbacks, and a
+  // submission that asks for one is refused at the boundary instead.
+  callbackSecret: "PLATFORM_CALLBACK_SECRET",
   configPath: "PLATFORM_CONFIG",
   engineBackend: "ENGINE_BACKEND",
   engineUrl: "ENGINE_URL",

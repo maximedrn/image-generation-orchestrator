@@ -58,6 +58,7 @@ interface JobHires {
  * combines ControlNet, LoRAs and hires with any conditioning mode.
  */
 interface JobCommonRequest {
+  readonly callbackUrl?: string;
   readonly cfgScale: number;
   readonly clipSkip?: number;
   readonly controlNet?: JobControlNet;

@@ -3,6 +3,7 @@ import type { PlatformConfig } from "@app/core/config/config.types";
 import {
   type DatabaseError,
   IdempotencyConflictError,
+  InvalidRequestError,
   JobNotCancellableError,
   JobNotFoundError,
   QueueFullError,
@@ -41,7 +42,7 @@ import { validateImages } from "@app/modules/jobs/job-image.helpers";
 import { validateSelections } from "@app/modules/jobs/job-selection.helpers";
 import { ModelService } from "@app/modules/models/model.service";
 import type { ModelView } from "@app/modules/models/model.types";
-import { Duration, Effect, Option } from "effect";
+import { Duration, Effect, Option, Predicate } from "effect";
 
 /**
  * Reads the sampling progress a job carries, when it carries one.
@@ -211,6 +212,28 @@ const getJobResult = (
   );
 
 /**
+ * Refuses a callback this deployment could never sign.
+ *
+ * Refused rather than accepted-and-ignored. A caller that asks to be told and
+ * is silently never told cannot distinguish that from a job still running, and
+ * will wait forever; told now, they can poll instead.
+ *
+ * @param {JobServiceDependencies} dependencies - Resolved service dependencies.
+ * @param {JobCreateRequest} request - Decoded submission.
+ * @returns {Effect.Effect<void, InvalidRequestError>} Validation effect.
+ */
+const validateCallback = (
+  dependencies: JobServiceDependencies,
+  request: JobCreateRequest,
+): Effect.Effect<void, InvalidRequestError> =>
+  Predicate.isNullable(request.callbackUrl) ||
+  dependencies.config.callbacks.secret.length > 0
+    ? Effect.void
+    : Effect.fail(
+        new InvalidRequestError({ message: JobMessage.callbackUnavailable }),
+      );
+
+/**
  * Applies every admission check a request has to pass before it is queued.
  *
  * @param {JobServiceDependencies} dependencies - Resolved service dependencies.
@@ -221,7 +244,8 @@ const validateJobRequest = (
   dependencies: JobServiceDependencies,
   request: JobCreateRequest,
 ): Effect.Effect<void, JobServiceError> =>
-  validateJobLimits(request, dependencies.config).pipe(
+  validateCallback(dependencies, request).pipe(
+    Effect.zipRight(validateJobLimits(request, dependencies.config)),
     Effect.zipRight(dependencies.models.list()),
     Effect.flatMap(
       (models: readonly ModelView[]): Effect.Effect<void, JobServiceError> =>

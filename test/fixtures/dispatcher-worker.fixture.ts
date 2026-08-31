@@ -43,6 +43,7 @@ import {
   createPlatformConfigFixture,
   createTestDatabase,
   getFirstEngineFixture,
+  TestCallback,
 } from "@test/fixtures/platform.fixture";
 import {
   TestImagePayload,
@@ -243,7 +244,10 @@ const createWorkerHarness = (options: HarnessOptions): WorkerHarness => {
     },
   };
   const database: DatabaseServiceShape = createTestDatabase();
-  const repository: JobRepositoryShape = createJobRepository(database.database);
+  const repository: JobRepositoryShape = createJobRepository(
+    database.database,
+    TestCallback.publicBaseUrl,
+  );
   const engine: EngineConfig = getFirstEngineFixture(config);
   const reservation: EngineReservation = { engine };
   const gatewayCalls: GatewayCalls = { cancel: 0, poll: 0, submit: 0 };

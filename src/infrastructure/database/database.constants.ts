@@ -8,11 +8,27 @@ const DatabaseSettings = {
 
 /** Physical table names. */
 const TableName = {
+  callbacks: "callback_deliveries",
   idempotency: "idempotency_keys",
   inputs: "inputs",
   jobInputs: "job_inputs",
   jobs: "jobs",
   results: "results",
+} as const;
+
+/** Physical column names of the durable callback outbox. */
+const CallbackColumn = {
+  attempt: "attempt",
+  claimedUntil: "claimed_until",
+  createdAt: "created_at",
+  eventId: "event_id",
+  jobId: "job_id",
+  lastError: "last_error",
+  nextAttemptAt: "next_attempt_at",
+  payloadJson: "payload_json",
+  state: "state",
+  updatedAt: "updated_at",
+  url: "url",
 } as const;
 
 /** Physical column names of the idempotency ledger. */
@@ -44,6 +60,7 @@ const JobInputColumn = {
 /** Physical column names of the durable job queue. */
 const JobColumn = {
   attempt: "attempt",
+  callbackUrl: "callback_url",
   cancelRequested: "cancel_requested",
   cost: "cost",
   createdAt: "created_at",
@@ -74,6 +91,8 @@ const ResultColumn = {
 
 /** Secondary index names, referenced by the schema and by the migrations. */
 const IndexName = {
+  callbacksDue: "idx_callbacks_due",
+  callbacksJob: "idx_callbacks_job",
   inputsCreated: "idx_inputs_created",
   jobInputsImage: "idx_job_inputs_image",
   jobsModelStatus: "idx_jobs_model_status",
@@ -139,6 +158,7 @@ const ExcludedRow: string = "excluded";
 /** Operator-facing database failure messages. */
 const DatabaseMessage = {
   bindRemoteJob: "binding remote engine job failed",
+  claimDueDeliveries: "claiming due callback deliveries failed",
   claimQueuedJob: "claiming queued job failed",
   countQueuedJobs: "counting queued jobs failed",
   createStorageDirectory: "cannot create storage directory",
@@ -163,11 +183,13 @@ const DatabaseMessage = {
   renewLease: "renewing job lease failed",
   requestCancellation: "requesting cancellation failed",
   saveResults: "saving result metadata batch failed",
+  settleDelivery: "recording callback delivery outcome failed",
   staleStoredRequest: "stored job request violates the current schema",
   transitionJob: "transitioning job failed",
 } as const;
 
 export {
+  CallbackColumn,
   ColumnMode,
   DatabaseMessage,
   DatabasePragma,

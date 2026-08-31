@@ -99,10 +99,26 @@ const JobPublicErrorCode = {
   generationFailed: "GENERATION_FAILED",
 } as const;
 
+/**
+ * Schemes a callback URL may use.
+ *
+ * Restricted rather than open because the platform makes this request itself:
+ * an unbounded scheme list turns a submission into an instruction to fetch
+ * whatever the caller names, `file:` among them.
+ */
+const CallbackUrlProtocol = {
+  http: "http:",
+  https: "https:",
+} as const;
+
 /** Safe caller-facing job messages. */
 const JobMessage = {
   alreadyTerminal: "job is already terminal",
   batchExceeded: "requested image count exceeds the configured limit",
+  callbackUnavailable:
+    "this deployment cannot sign callbacks, so it will not accept a job that " +
+    "asks for one. Poll the job instead, or configure a signing secret.",
+  callbackUrlInvalid: "callbackUrl must be an absolute http or https URL",
   capabilitiesUnknown:
     "no engine serving this model has reported its capabilities yet",
   costExceeded: "requested generation cost exceeds the configured limit",
@@ -163,6 +179,7 @@ const OutputExtension = {
 
 export {
   AdmissionKind,
+  CallbackUrlProtocol,
   JobAdmission,
   JobDefault,
   JobErrorCode,

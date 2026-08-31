@@ -28,6 +28,17 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { Option } from "effect";
 
+/** Callback settings every test that exercises delivery shares. */
+const TestCallback = {
+  keyId: "v1",
+  maxAttempts: 3,
+  pollIntervalMs: 50,
+  publicBaseUrl: "https://results.test",
+  retryBackoffSeconds: 1,
+  secret: "test-callback-secret",
+  timeoutSeconds: 1,
+} as const;
+
 /** Canonical identifiers shared by every deterministic test. */
 const TestIdentifier = {
   engine: "engine-a",
@@ -86,6 +97,7 @@ const createInputImageFixture = (id: string): InputImage => ({
  * @returns {PlatformConfig} Complete immutable configuration fixture.
  */
 const createPlatformConfigFixture = (storageRoot: string): PlatformConfig => ({
+  callbacks: TestCallback,
   catalog: { refreshSeconds: 3600 },
   engines: [
     {
@@ -194,6 +206,7 @@ export {
   createTestDatabase,
   getFirstEngineFixture,
   JobRequestFixture,
+  TestCallback,
   TestIdentifier,
   TestModelFeatures,
 };

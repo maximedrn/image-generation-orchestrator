@@ -1,3 +1,5 @@
+import { ConfigService } from "@app/core/config/config.service";
+import type { PlatformConfig } from "@app/core/config/config.types";
 import { ServiceTag } from "@app/core/runtime/service.constants";
 import { DatabaseService } from "@app/infrastructure/database/database.service";
 import type {
@@ -30,10 +32,12 @@ import { Effect } from "effect";
  * Builds the Drizzle implementation of the vendor-neutral repository port.
  *
  * @param {PlatformDatabase} database - Typed Drizzle database.
+ * @param {string} publicBaseUrl - Address a callback receiver reaches results at.
  * @returns {JobRepositoryShape} Fully effectful repository implementation.
  */
 const createJobRepository = (
   database: PlatformDatabase,
+  publicBaseUrl: string,
 ): JobRepositoryShape => ({
   bindRemote: bindRemoteJob.bind(undefined, database),
   claim: claimQueuedJob.bind(undefined, database),
@@ -49,17 +53,20 @@ const createJobRepository = (
   renewLease: renewJobLease.bind(undefined, database),
   requestCancellation: requestJobCancellation.bind(undefined, database),
   saveResults: saveJobResults.bind(undefined, database),
-  transition: transitionJob.bind(undefined, database),
+  transition: transitionJob.bind(undefined, database, publicBaseUrl),
 });
 
 /** Durable job persistence. Swap this layer to migrate to another database. */
 class JobRepository extends Effect.Service<JobRepository>()(
   ServiceTag.jobRepository,
   {
-    effect: DatabaseService.pipe(
+    effect: Effect.all([DatabaseService, ConfigService]).pipe(
       Effect.map(
-        (service: DatabaseServiceShape): JobRepositoryShape =>
-          createJobRepository(service.database),
+        ([service, config]: readonly [
+          DatabaseServiceShape,
+          PlatformConfig,
+        ]): JobRepositoryShape =>
+          createJobRepository(service.database, config.callbacks.publicBaseUrl),
       ),
     ),
   },

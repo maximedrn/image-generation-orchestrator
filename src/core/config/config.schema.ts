@@ -77,6 +77,41 @@ const QueueSchema = Schema.Struct({
   ),
 });
 
+/**
+ * Terminal callback delivery section.
+ *
+ * Present even on a deployment that never sends one: the cadence and the retry
+ * budget are structure, while the secret is not, and a section that appeared
+ * only when callbacks were wanted would make the shape of the document depend
+ * on the environment.
+ */
+const CallbacksSchema = Schema.Struct({
+  // Named rather than implicit so the signing secret can be rotated by adding
+  // the next key to the receiver and cutting over, instead of stopping both
+  // sides at the same instant.
+  keyId: NonEmptyString,
+  maxAttempts: boundedInteger(
+    ConfigSchemaLimits.retryAttemptsMin,
+    ConfigSchemaLimits.retryAttemptsMax,
+  ),
+  pollIntervalMs: boundedInteger(
+    ConfigSchemaLimits.pollIntervalMsMin,
+    ConfigSchemaLimits.pollIntervalMsMax,
+  ),
+  // Where a receiver can reach the results. Configured rather than derived
+  // from the listener, which is bound to 0.0.0.0 and says nothing about the
+  // address the rest of the world uses.
+  publicBaseUrl: NonEmptyString,
+  retryBackoffSeconds: boundedInteger(
+    ConfigSchemaLimits.recoveryIntervalSecondsMin,
+    ConfigSchemaLimits.recoveryIntervalSecondsMax,
+  ),
+  timeoutSeconds: boundedInteger(
+    ConfigSchemaLimits.timeoutSecondsMin,
+    ConfigSchemaLimits.timeoutSecondsMax,
+  ),
+});
+
 /** Public request guardrails section. */
 const LimitsSchema = Schema.Struct({
   maxBatch: PositiveInteger,
@@ -176,6 +211,7 @@ const RateLimitSchema = Schema.Struct({
 
 /** Complete YAML document accepted by the platform. */
 const PlatformConfigFileSchema = Schema.Struct({
+  callbacks: CallbacksSchema,
   catalog: CatalogSchema,
   engines: Schema.Array(EngineSchema),
   limits: LimitsSchema,
