@@ -10,7 +10,10 @@ import type {
   PlatformTransaction,
 } from "@app/infrastructure/database/database.types";
 import { runDatabase } from "@app/infrastructure/database/repository/job-repository.helpers";
-import { DeliveryState } from "@app/infrastructure/notifier/notifier.constants";
+import {
+  DeliveryBatch,
+  DeliveryState,
+} from "@app/infrastructure/notifier/notifier.constants";
 import type {
   CallbackDelivery,
   DeliverySettlement,
@@ -21,7 +24,7 @@ import {
 } from "@app/infrastructure/notifier/notifier-payload.helpers";
 import type { JobStatusValue } from "@app/modules/jobs/job.types";
 import { isTerminalJobStatus } from "@app/modules/jobs/job.utils";
-import { and, asc, eq, isNull, lte, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import { Effect, Predicate } from "effect";
 
 /** What a terminal transition knows about the job it just ended. */
@@ -134,6 +137,27 @@ const claimDueDeliveries = (
             or(
               isNull(callbackDeliveries.claimedUntil),
               lte(callbackDeliveries.claimedUntil, nowIso),
+            ),
+            // Bounded, because the sender attempts a claimed batch
+            // concurrently. Claiming every due row after a long outage would
+            // open one socket per row in a single tick.
+            inArray(
+              callbackDeliveries.eventId,
+              database
+                .select({ eventId: callbackDeliveries.eventId })
+                .from(callbackDeliveries)
+                .where(
+                  and(
+                    eq(callbackDeliveries.state, DeliveryState.pending),
+                    lte(callbackDeliveries.nextAttemptAt, nowIso),
+                    or(
+                      isNull(callbackDeliveries.claimedUntil),
+                      lte(callbackDeliveries.claimedUntil, nowIso),
+                    ),
+                  ),
+                )
+                .orderBy(asc(callbackDeliveries.nextAttemptAt))
+                .limit(DeliveryBatch),
             ),
           ),
         )

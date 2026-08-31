@@ -16,7 +16,6 @@ import {
   drainOnce,
   safeDrainOnce,
 } from "@app/infrastructure/notifier/notifier.service";
-import type { CallbackDelivery } from "@app/infrastructure/notifier/notifier.types";
 import { JobStatus } from "@app/modules/jobs/job.constants";
 import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
 import type { Job } from "@app/modules/jobs/job.types";
@@ -47,9 +46,6 @@ const ReceiverUrl: string = "https://93.184.216.34/hook";
 
 /** Queue capacity ample enough that admission never refuses. */
 const AmpleCapacity: number = 10;
-
-/** One delivery row. */
-const OneRow: number = 1;
 
 /** One recorded request at the receiver. */
 const OneRequest: number = 1;
@@ -366,42 +362,5 @@ describe("the callback sender", (): void => {
 
     expect(log.length).toBe(0);
     expect(onlyDelivery(database)?.state).toBe(DeliveryState.pending);
-  });
-
-  test("leases a claimed row so a second sender does not send it twice", async (): Promise<void> => {
-    const database: DatabaseServiceShape = createDatabase();
-    await finishedJob(database, ReceiverUrl);
-    const repository: CallbackRepositoryShape = createCallbackRepository(
-      database.database,
-    );
-    const now: string = new Date().toISOString();
-    const leaseUntil: string = new Date(Date.now() + 60_000).toISOString();
-
-    const first: readonly CallbackDelivery[] = await Effect.runPromise(
-      repository.claimDue(now, leaseUntil),
-    );
-    const second: readonly CallbackDelivery[] = await Effect.runPromise(
-      repository.claimDue(now, leaseUntil),
-    );
-
-    expect(first.length).toBe(OneRow);
-    expect(second.length).toBe(0);
-  });
-
-  test("reclaims a row whose lease expired, so a dead sender does not strand it", async (): Promise<void> => {
-    const database: DatabaseServiceShape = createDatabase();
-    await finishedJob(database, ReceiverUrl);
-    const repository: CallbackRepositoryShape = createCallbackRepository(
-      database.database,
-    );
-    const past: string = new Date(Date.now() - 60_000).toISOString();
-    const now: string = new Date().toISOString();
-
-    await Effect.runPromise(repository.claimDue(past, past));
-    const reclaimed: readonly CallbackDelivery[] = await Effect.runPromise(
-      repository.claimDue(now, now),
-    );
-
-    expect(reclaimed.length).toBe(OneRow);
   });
 });

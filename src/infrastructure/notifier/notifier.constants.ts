@@ -56,6 +56,17 @@ const DeliveryRequest = {
   method: "POST",
 } as const;
 
+/**
+ * How many owed callbacks one pass takes.
+ *
+ * Bounded because the sender attempts a claimed batch concurrently. After a
+ * receiver has been down long enough for a few hundred retries to come due at
+ * once, an unbounded claim would open a few hundred sockets in one tick and
+ * spend the request timeout on all of them together. The rest stay claimable
+ * and the next pass takes them.
+ */
+const DeliveryBatch: number = 32;
+
 /** Milliseconds in one second, spelled once. */
 const MillisecondsPerSecond = 1000;
 
@@ -132,6 +143,7 @@ export type { DeliveryStateValue };
 export {
   AcknowledgedStatus,
   BackoffBase,
+  DeliveryBatch,
   DeliveryError,
   DeliveryField,
   DeliveryRequest,
