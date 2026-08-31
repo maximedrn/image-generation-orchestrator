@@ -30,6 +30,7 @@ import { Option } from "effect";
 
 /** Callback settings every test that exercises delivery shares. */
 const TestCallback = {
+  allowInsecure: true,
   keyId: "v1",
   maxAttempts: 3,
   pollIntervalMs: 50,

@@ -14,6 +14,10 @@ ignorePaths:
   - node_modules
 words:
   - addgroup
+  - fdff
+  - hextet
+  - hextets
+  - unparseable
   - adduser
   - artefacts
   - behaviour

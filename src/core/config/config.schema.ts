@@ -86,6 +86,13 @@ const QueueSchema = Schema.Struct({
  * on the environment.
  */
 const CallbacksSchema = Schema.Struct({
+  // Plain HTTP is off unless an operator turns it on. A signed body over HTTP
+  // is still readable by anything on the path, and a generation result says
+  // what a user asked for.
+  allowInsecure: Schema.optionalWith(Schema.Boolean, {
+    /** Value used when the key is absent from the document. */
+    default: (): boolean => false,
+  }),
   // Named rather than implicit so the signing secret can be rotated by adding
   // the next key to the receiver and cutting over, instead of stopping both
   // sides at the same instant.

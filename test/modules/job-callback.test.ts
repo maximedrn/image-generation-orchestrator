@@ -16,8 +16,13 @@ import { Cause, Effect, Exit, Option, Schema } from "effect";
 /** What a submission answers with, success or a tagged failure. */
 type SubmissionExit = Exit.Exit<unknown, { readonly _tag: string }>;
 
-/** Where a caller in these tests asks to be told. */
-const ReceiverUrl: string = "https://receiver.test/hook";
+/**
+ * Where a caller in these tests asks to be told.
+ *
+ * A public literal, so the address guard resolves it locally and the suite does
+ * not depend on the network.
+ */
+const ReceiverUrl: string = "https://93.184.216.34/hook";
 
 /** Caller identity the rate limiter keys on. */
 const Caller: string = "callback-tests";

@@ -107,6 +107,25 @@ const NotifierMessage = {
 const DeliveryError = {
   network: "the receiver could not be reached",
   status: "the receiver answered",
+  target:
+    "the callback address is not one the platform will deliver to: it must " +
+    "resolve only to public hosts",
+} as const;
+
+/**
+ * Redirect statuses, which this sender refuses rather than follows.
+ *
+ * Following one would let a receiver that passed the address check hand the
+ * platform a second address that never did.
+ */
+const RedirectStatus = {
+  maximum: 400,
+  minimum: 300,
+} as const;
+
+/** How `fetch` is told not to follow a redirect. */
+const RedirectPolicy = {
+  manual: "manual",
 } as const;
 
 export type { DeliveryStateValue };
@@ -121,5 +140,7 @@ export {
   MillisecondsPerSecond,
   NotifierMessage,
   PermanentStatus,
+  RedirectPolicy,
+  RedirectStatus,
   RetryableClientStatus,
 };

@@ -7,6 +7,8 @@ import {
   DeliveryState,
   MillisecondsPerSecond,
   PermanentStatus,
+  RedirectPolicy,
+  RedirectStatus,
   RetryableClientStatus,
 } from "@app/infrastructure/notifier/notifier.constants";
 import type {
@@ -16,7 +18,9 @@ import type {
 } from "@app/infrastructure/notifier/notifier.types";
 import { DeliveryOutcomeKind } from "@app/infrastructure/notifier/notifier.types";
 import { deliveryHeaders } from "@app/infrastructure/notifier/notifier-signing.helpers";
+import { isDeliverable } from "@app/infrastructure/notifier/notifier-target.helpers";
 import {
+  FetchHttpClient,
   HttpBody,
   type HttpClient,
   HttpClientRequest,
@@ -44,9 +48,15 @@ const classifyStatus = (status: number): DeliveryOutcome => {
     return { kind: DeliveryOutcomeKind.acknowledged };
   }
   const reason: string = `${DeliveryError.status} ${status}`;
-  return status >= PermanentStatus.clientMinimum &&
-    status < PermanentStatus.clientMaximum &&
-    !RetryableClientStatus.includes(status)
+  // A 3xx counts as a refusal. Redirects are not followed, so one is either a
+  // misconfigured receiver or an attempt to walk the platform to an address
+  // the target check refused -- and neither improves on a retry.
+  const permanent: boolean =
+    (status >= RedirectStatus.minimum && status < RedirectStatus.maximum) ||
+    (status >= PermanentStatus.clientMinimum &&
+      status < PermanentStatus.clientMaximum &&
+      !RetryableClientStatus.includes(status));
+  return permanent
     ? { kind: DeliveryOutcomeKind.refused, reason }
     : { kind: DeliveryOutcomeKind.retryable, reason };
 };
@@ -67,6 +77,36 @@ const classifyStatus = (status: number): DeliveryOutcome => {
  * @returns {Effect.Effect<DeliveryOutcome>} Outcome of this attempt.
  */
 const attemptDelivery = (
+  client: HttpClient.HttpClient,
+  config: CallbacksConfig,
+  delivery: CallbackDelivery,
+): Effect.Effect<DeliveryOutcome> =>
+  isDeliverable(delivery.url, config).pipe(
+    Effect.flatMap(
+      (allowed: boolean): Effect.Effect<DeliveryOutcome> =>
+        allowed
+          ? sendDelivery(client, config, delivery)
+          : Effect.succeed({
+              kind: DeliveryOutcomeKind.refused,
+              reason: DeliveryError.target,
+            }),
+    ),
+  );
+
+/**
+ * Posts one delivery to a target that has just been checked.
+ *
+ * Redirects are not followed. A receiver that answers 302 is either
+ * misconfigured or walking the platform to an address the target check just
+ * refused, and following one would make that check decorative. The 3xx is
+ * reported as a refusal rather than retried, because it will not change.
+ *
+ * @param {HttpClient.HttpClient} client - Effect HTTP client.
+ * @param {CallbacksConfig} config - Signing and timeout settings.
+ * @param {CallbackDelivery} delivery - What is owed.
+ * @returns {Effect.Effect<DeliveryOutcome>} Outcome of this attempt.
+ */
+const sendDelivery = (
   client: HttpClient.HttpClient,
   config: CallbacksConfig,
   delivery: CallbackDelivery,
@@ -104,6 +144,9 @@ const attemptDelivery = (
                 }),
             ),
             Effect.scoped,
+            Effect.provideService(FetchHttpClient.RequestInit, {
+              redirect: RedirectPolicy.manual,
+            }),
           ),
     ),
   );
@@ -173,4 +216,10 @@ const settlementFor = (
   };
 };
 
-export { attemptDelivery, classifyStatus, nextAttemptAt, settlementFor };
+export {
+  attemptDelivery,
+  classifyStatus,
+  nextAttemptAt,
+  sendDelivery,
+  settlementFor,
+};
