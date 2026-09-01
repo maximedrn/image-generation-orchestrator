@@ -12,6 +12,7 @@ import type { AppRuntime } from "@app/core/runtime/runtime.types";
 import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
 import { ModelDownloader } from "@app/infrastructure/models/model-downloader.service";
 import { registerImageParser } from "@app/modules/images/image.parser";
+import { registerProgressSocket } from "@app/modules/jobs/progress/progress.socket";
 import { FetchHttpClient } from "@effect/platform";
 import { BunFileSystem, BunRuntime } from "@effect/platform-bun";
 import { NestFactory } from "@nestjs/core";
@@ -102,11 +103,16 @@ const bootstrap = (): Effect.Effect<void> =>
           ),
         ),
     );
+    const adapter: FastifyAdapter = createHttpAdapter(config);
+    // Before Nest wraps the adapter, because the socket route and the hooks
+    // that let the listener come down again both have to be installed ahead of
+    // the routes Nest registers.
+    registerProgressSocket(adapter, runtime, config);
     const application: NestFastifyApplication = yield* Effect.promise(
       (): Promise<NestFastifyApplication> =>
         NestFactory.create<NestFastifyApplication>(
           AppModule.register(runtime),
-          createHttpAdapter(config),
+          adapter,
           { bufferLogs: false, logger: false },
         ),
     );

@@ -4,6 +4,7 @@ import { registerImageParser } from "@app/modules/images/image.parser";
 import { ImagesModule } from "@app/modules/images/images.module";
 import { OutputMimeType } from "@app/modules/jobs/job.constants";
 import { JobsModule } from "@app/modules/jobs/jobs.module";
+import { registerProgressSocket } from "@app/modules/jobs/progress/progress.socket";
 import { ModelsModule } from "@app/modules/models/models.module";
 import {
   FastifyAdapter,
@@ -57,6 +58,12 @@ const openApiApp = async (
   }).compile();
   const adapter: FastifyAdapter = new FastifyAdapter({ logger: false });
   registerImageParser(adapter, harness.config);
+  // Registered here for the same reason as the parser: `main.ts` does it in
+  // this position, and the position is what makes it work. The route only
+  // upgrades because it is registered after the plugin that teaches Fastify
+  // what `websocket: true` means, and the shutdown hooks only see every
+  // request because they go on before any route exists.
+  registerProgressSocket(adapter, harness.runtime, harness.config);
   const app: NestFastifyApplication =
     moduleRef.createNestApplication<NestFastifyApplication>(adapter);
   await app.init();
@@ -117,5 +124,27 @@ const uploadImage = (
   });
 };
 
+/**
+ * Opens a real listener, which `inject` deliberately does not.
+ *
+ * A WebSocket upgrade cannot be injected: light-my-request answers a request
+ * without a socket underneath it, and the upgrade is the whole thing under
+ * test. So the socket suites are the only ones that bind a port.
+ *
+ * @param {NestFastifyApplication} app - Initialized application.
+ * @returns {Promise<string>} Base URL the listener answers on.
+ */
+const listenApiApp = async (app: NestFastifyApplication): Promise<string> => {
+  await app.listen(0, "127.0.0.1");
+  return app.getUrl();
+};
+
 export type { ApiApp };
-export { AuthHeader, closeApiApps, openApiApp, uploadImage, warmCatalog };
+export {
+  AuthHeader,
+  closeApiApps,
+  listenApiApp,
+  openApiApp,
+  uploadImage,
+  warmCatalog,
+};
