@@ -130,6 +130,7 @@ interface Job {
   readonly errorMessage?: string;
   readonly id: string;
   readonly leaseUntil?: string;
+  readonly progressSequence: number;
   readonly progressStep?: number;
   readonly progressSteps?: number;
   readonly remoteJobId?: string;

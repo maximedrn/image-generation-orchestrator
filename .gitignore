@@ -11,6 +11,12 @@ node_modules/
 coverage/
 dist/
 
+# Bun's cache and scratch space, when the sandbox forces them into the tree.
+# Biome follows this file, so an unignored cache is one `biome check --write .`
+# away from having tens of thousands of vendored files reformatted in place.
+.bun-cache/
+.bun-tmp/
+
 # Documentation.
 # Anchored: an unanchored pattern would also hide src/modules/docs.
 /docs/

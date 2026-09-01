@@ -50,6 +50,13 @@
       "when": 1788282260447,
       "tag": "0006_scoped_idempotency",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1788368660447,
+      "tag": "0007_progress_sequence",
+      "breakpoints": true
     }
   ]
 }

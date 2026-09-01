@@ -147,6 +147,7 @@ const decodeJobRow = (row: JobRow): Effect.Effect<Job, DatabaseError> =>
         cost: row.cost,
         createdAt: row.createdAt,
         id: row.id,
+        progressSequence: row.progressSequence,
         request,
         status,
         updatedAt: row.updatedAt,

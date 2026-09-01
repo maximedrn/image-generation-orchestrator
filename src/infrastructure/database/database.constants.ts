@@ -71,6 +71,7 @@ const JobColumn = {
   id: "id",
   leaseUntil: "lease_until",
   model: "model",
+  progressSequence: "progress_sequence",
   progressStep: "progress_step",
   progressSteps: "progress_steps",
   remoteJobId: "remote_job_id",

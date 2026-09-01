@@ -26,6 +26,15 @@ const InitialAttempt: number = 0;
 const InitialCancelRequested: boolean = false;
 
 /**
+ * Progress sequence carried by a job nothing has happened to yet.
+ *
+ * Zero is what a subscriber starts from, so it doubles as "nothing to report":
+ * a queued job produces no frame because no frame would be newer than what the
+ * subscriber already assumes.
+ */
+const InitialProgressSequence: number = 0;
+
+/**
  * Spent idempotency keys, and what each was spent on.
  *
  * One row per key, written in the transaction that admits the job it names.
@@ -121,6 +130,16 @@ const jobs = sqliteTable(
     id: text(JobColumn.id).primaryKey(),
     leaseUntil: text(JobColumn.leaseUntil),
     model: text(JobColumn.model),
+    // Advanced by every durable change to the job, not only by a sampling
+    // step. A client orders frames by this and discards anything not greater
+    // than what it has seen, so a job that failed before sampling began has to
+    // be distinguishable from one that never started -- which it would not be
+    // if only progress moved the number. It is a column rather than a counter
+    // because a counter resets on restart, and a client that had reached 12
+    // would then discard everything the platform sent it, forever.
+    progressSequence: integer(JobColumn.progressSequence)
+      .notNull()
+      .default(InitialProgressSequence),
     progressStep: integer(JobColumn.progressStep),
     progressSteps: integer(JobColumn.progressSteps),
     remoteJobId: text(JobColumn.remoteJobId),

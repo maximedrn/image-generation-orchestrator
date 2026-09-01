@@ -26,6 +26,7 @@ const createQueuedJob = (request: JobCreateRequest): Effect.Effect<Job> =>
         cost: computeJobCost(request),
         createdAt: nowIso,
         id: crypto.randomUUID(),
+        progressSequence: 0,
         request,
         status: JobStatus.queued,
         updatedAt: nowIso,
