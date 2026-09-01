@@ -63,7 +63,19 @@ const hasAllowedScheme = (target: URL, config: CallbacksConfig): boolean =>
  * @param {string} host - Hostname or literal address.
  * @returns {Effect.Effect<boolean>} Whether it resolves publicly.
  */
-const resolvesPublicly = (host: string): Effect.Effect<boolean> =>
+const resolvesPublicly = (
+  host: string,
+  allowPrivate: boolean,
+): Effect.Effect<boolean> =>
+  allowPrivate ? Effect.succeed(true) : resolvesPubliclyStrict(host);
+
+/**
+ * Whether every address a host resolves to is on the public internet.
+ *
+ * @param {string} host - Hostname or literal address.
+ * @returns {Effect.Effect<boolean>} Whether it resolves publicly.
+ */
+const resolvesPubliclyStrict = (host: string): Effect.Effect<boolean> =>
   Effect.tryPromise({
     catch: (): boolean => false,
     try: (): Promise<readonly { readonly address: string }[]> =>
@@ -94,8 +106,17 @@ const isDeliverable = (
     onNone: (): Effect.Effect<boolean> => Effect.succeed(false),
     onSome: (target: URL): Effect.Effect<boolean> =>
       hasAllowedScheme(target, config)
-        ? resolvesPublicly(target.hostname.replace(/^\[|\]$/gu, ""))
+        ? resolvesPublicly(
+            target.hostname.replace(/^\[|\]$/gu, ""),
+            config.allowPrivateHosts,
+          )
         : Effect.succeed(false),
   });
 
-export { hasAllowedScheme, isDeliverable, parseTarget, resolvesPublicly };
+export {
+  hasAllowedScheme,
+  isDeliverable,
+  parseTarget,
+  resolvesPublicly,
+  resolvesPubliclyStrict,
+};

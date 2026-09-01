@@ -182,6 +182,19 @@ describe("which callback URLs the platform will deliver to", (): void => {
     }
   });
 
+  test("reaches a private receiver only when an operator says so", async (): Promise<void> => {
+    // The escape hatch a single-network deployment needs, and the reason it is
+    // a setting rather than a default: with it off, the same address is
+    // refused.
+    expect(await deliverable("https://127.0.0.1/hook")).toBe(false);
+    expect(
+      await deliverable("https://127.0.0.1/hook", {
+        ...Strict,
+        allowPrivateHosts: true,
+      }),
+    ).toBe(true);
+  });
+
   test("still refuses loopback when http is allowed", async (): Promise<void> => {
     // The two rules are independent. Letting an operator turn off TLS must not
     // quietly turn off the address check with it.
