@@ -18,10 +18,17 @@ import { Option } from "effect";
 /**
  * The frame type each durable status maps to before sampling is considered.
  *
- * Queued maps to `started` and never reaches the wire: a queued job sits at
- * the sequence a subscriber starts from, so it produces no frame at all. The
- * entry exists so the mapping is total and a new status cannot be added
- * without deciding what it is called.
+ * Queued maps to `started`, which matters more than it looks. A job queued for
+ * the first time is silent -- it sits at the sequence a subscriber starts from
+ * -- but a job the dispatcher put *back* in the queue to retry has a sequence
+ * above zero and does reach the wire, and `started` is the honest word for it:
+ * the consumer's vocabulary has five words and none of them is "waiting", so
+ * the alternative would be inventing a sixth that no client reads. Observed
+ * against a real deployment, where an unreachable engine produced exactly this
+ * -- two `started` frames and then `failed`.
+ *
+ * The mapping is total so a new status cannot be added without deciding what
+ * it is called.
  */
 const StatusEventType: Readonly<
   Record<JobStatusValue, ProgressEventTypeValue>
