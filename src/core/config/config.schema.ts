@@ -93,6 +93,15 @@ const CallbacksSchema = Schema.Struct({
     /** Value used when the key is absent from the document. */
     default: (): boolean => false,
   }),
+  // Off, and it should stay off anywhere a caller the operator does not
+  // control can submit a job. The address guard exists to stop a submission
+  // becoming "make this request to 169.254.169.254 for me"; an operator who
+  // runs the whole platform on one private network and says so is the one
+  // case where that is not what is happening.
+  allowPrivateHosts: Schema.optionalWith(Schema.Boolean, {
+    /** Value used when the key is absent from the document. */
+    default: (): boolean => false,
+  }),
   // Named rather than implicit so the signing secret can be rotated by adding
   // the next key to the receiver and cutting over, instead of stopping both
   // sides at the same instant.

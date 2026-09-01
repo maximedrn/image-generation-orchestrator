@@ -39,6 +39,7 @@ interface QueueConfig {
  */
 interface CallbacksConfig {
   readonly allowInsecure: boolean;
+  readonly allowPrivateHosts: boolean;
   readonly keyId: string;
   readonly maxAttempts: number;
   readonly pollIntervalMs: number;
