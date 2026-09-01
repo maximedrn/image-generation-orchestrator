@@ -21,6 +21,7 @@ const HttpSegment = {
   apiVersion: "v1",
   docs: "docs",
   engines: "engines",
+  events: "events",
   health: "health",
   images: "images",
   jobs: "jobs",
@@ -40,6 +41,11 @@ const HttpRoute = {
   healthReady: `${HttpSegment.health}${HttpPathSeparator}${HttpSegment.ready}`,
   imageCollection: `${HttpSegment.apiVersion}${HttpPathSeparator}${HttpSegment.images}`,
   jobCollection: `${HttpSegment.apiVersion}${HttpPathSeparator}${HttpSegment.jobs}`,
+  // Absolute, unlike the routes above: the progress socket is registered on
+  // Fastify directly rather than mounted under a Nest controller's prefix,
+  // because a WebSocket route is not something Nest's Fastify adapter can
+  // express. Assembled from the same segments so the two cannot drift.
+  jobEvents: `${HttpPathSeparator}${HttpSegment.apiVersion}${HttpPathSeparator}${HttpSegment.jobs}${HttpPathSeparator}${HttpParameterPrefix}${HttpParameter.jobId}${HttpPathSeparator}${HttpSegment.events}`,
   jobId: `${HttpParameterPrefix}${HttpParameter.jobId}`,
   metrics: `${HttpSegment.apiVersion}${HttpPathSeparator}${HttpSegment.metrics}`,
   modelCollection: `${HttpSegment.apiVersion}${HttpPathSeparator}${HttpSegment.models}`,
@@ -90,6 +96,7 @@ const HttpHeader = {
   etag: "etag",
   idempotencyKey: "idempotency-key",
   retryAfter: "retry-after",
+  upgrade: "upgrade",
 } as const;
 
 /** Syntax required when serialising header values. */
