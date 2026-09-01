@@ -9,6 +9,7 @@ import { HttpLog, HttpServerTimeout } from "@app/core/http/http.constants";
 import { ShutdownSignal } from "@app/core/runtime/runtime.constants";
 import { createAppRuntime } from "@app/core/runtime/runtime.factory";
 import type { AppRuntime } from "@app/core/runtime/runtime.types";
+import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
 import { ModelDownloader } from "@app/infrastructure/models/model-downloader.service";
 import { registerImageParser } from "@app/modules/images/image.parser";
 import { FetchHttpClient } from "@effect/platform";
@@ -85,6 +86,22 @@ const bootstrap = (): Effect.Effect<void> =>
     ).pipe(Effect.provide(BunFileSystem.layer), Effect.orDie);
     yield* provisionModels(config);
     const runtime: AppRuntime = createAppRuntime(config);
+    // The database service is scoped, so it is built on first use -- which
+    // without this is the first request. A storage root we cannot write then lets
+    // the process start, bind and answer every request with an internal error,
+    // which reads as an application fault and is a path. Touched here so a
+    // path problem stops the boot, where the message names it.
+    yield* Effect.promise(
+      (): Promise<void> =>
+        runtime.runPromise(
+          JobRepository.pipe(
+            Effect.flatMap(
+              (repository): Effect.Effect<void> =>
+                repository.ping().pipe(Effect.orDie, Effect.asVoid),
+            ),
+          ),
+        ),
+    );
     const application: NestFastifyApplication = yield* Effect.promise(
       (): Promise<NestFastifyApplication> =>
         NestFactory.create<NestFastifyApplication>(
