@@ -141,6 +141,7 @@ Authorization: Bearer ${PLATFORM_API_KEY}
 | `POST`   | `/v1/jobs`                    | Create a generation job   |
 | `GET`    | `/v1/jobs/:id`                | Get job state and results |
 | `DELETE` | `/v1/jobs/:id`                | Cancel a job              |
+| `GET`    | `/v1/jobs/:id/events`         | Follow job progress       |
 | `GET`    | `/v1/jobs/:id/results/:index` | Get a generated image     |
 | `GET`    | `/v1/engines`                 | Get engine states         |
 | `GET`    | `/v1/metrics`                 | Get platform metrics      |
@@ -363,6 +364,33 @@ curl -X DELETE http://localhost:3000/v1/jobs/9f1ddf57-fa12-42d8-9bd1-9e6e497c84e
 ```
 
 Answers `202` with the job, `409` when it is already terminal, `404` when it does not exist.
+
+### Follow job progress
+
+Upgrades to a WebSocket carrying one JSON frame per durable change to the job. The URL names the job, so there is no subscribe message; the credential goes on the upgrade in the same header every other route uses, and a request without it is refused with `401` before the upgrade rather than handed a socket that closes.
+
+```bash
+websocat -H "authorization: Bearer ${PLATFORM_API_KEY}" \
+    ws://localhost:3000/v1/jobs/9f1ddf57-fa12-42d8-9bd1-9e6e497c84e1/events
+```
+
+```json
+{
+  "eventId": "9f1ddf57-fa12-42d8-9bd1-9e6e497c84e1:4",
+  "jobId": "9f1ddf57-fa12-42d8-9bd1-9e6e497c84e1",
+  "sequence": 4,
+  "type": "progress",
+  "completed": 9,
+  "total": 30,
+  "occurredAt": "2026-09-01T17:31:04.881Z"
+}
+```
+
+`type` is one of `started`, `progress`, `succeeded`, `failed` or `cancelled`, and the platform hangs up after one of the last three. `completed` and `total` are absent until the engine reports a step count, because a job that has started has no denominator and `0 of 0` would be a claim about the work rather than the absence of one.
+
+**Order by `sequence`, not by arrival, and discard anything not greater than the last you accepted.** Connecting replays the current state, so a frame that arrives later can describe an earlier one. The number is durable and advances on every change to the job, so a client that reconnects after a platform restart carries on from where it was instead of being reset.
+
+This is a convenience on top of the API, never the authority on the outcome. A socket that dropped at the wrong moment would otherwise leave a finished job with no recorded result, which is what `GET /v1/jobs/:id` and the signed callback are for.
 
 ### Get a generated image
 
