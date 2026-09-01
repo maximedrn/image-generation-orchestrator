@@ -13,7 +13,10 @@ import {
   decodeOptionalJobRow,
   runDatabase,
 } from "@app/infrastructure/database/repository/job-repository.helpers";
-import { toJobUpdate } from "@app/infrastructure/database/repository/job-transition.helpers";
+import {
+  advanceProgressSequence,
+  toJobUpdate,
+} from "@app/infrastructure/database/repository/job-transition.helpers";
 import { JobStatus } from "@app/modules/jobs/job.constants";
 import { currentIsoTimestamp } from "@app/modules/jobs/job.factory";
 import type {
@@ -105,6 +108,11 @@ const claimQueuedJob = (
               .set({
                 attempt: sql`${jobs.attempt} + 1`,
                 leaseUntil,
+                // The move out of the queue is the first thing a subscriber can
+                // be told about, and it does not pass through `transitionJob`,
+                // so the sequence is advanced here as well or a running job
+                // would look, to a client, exactly like a queued one.
+                progressSequence: advanceProgressSequence(),
                 startedAt: nowIso,
                 status: JobStatus.running,
                 updatedAt: nowIso,
@@ -168,6 +176,9 @@ const requestJobCancellation = (
         .update(jobs)
         .set({
           cancelRequested: true,
+          // Also outside `transitionJob`, and also observable: a queued job
+          // ends here, and a running one starts being cancelled here.
+          progressSequence: advanceProgressSequence(),
           status: sql`${sql.raw(SqlKeyword.caseWhen)} ${jobs.status} = ${JobStatus.queued} ${sql.raw(SqlKeyword.thenBranch)} ${JobStatus.cancelled} ${sql.raw(SqlKeyword.elseBranch)} ${jobs.status} ${sql.raw(SqlKeyword.end)}`,
           updatedAt: nowIso,
         })
@@ -215,6 +226,12 @@ const saveJobResults = (
  * Deliberately not a transition: progress is volatile telemetry, it must never
  * move a job between states nor extend its lease.
  *
+ * It does advance the sequence and stamp the row, which is not a contradiction:
+ * a subscriber orders frames by the sequence, so a sampling step that left it
+ * alone would be a step no client could accept. `updatedAt` moves with it so
+ * the frame carries when the step happened rather than when the job last
+ * changed state, which on a long generation is minutes earlier.
+ *
  * @param {PlatformDatabase} database - Migrated Drizzle database.
  * @param {string} id - Durable job identifier.
  * @param {JobProgress} progress - Progress reported by the engine.
@@ -225,13 +242,23 @@ const recordJobProgress = (
   id: string,
   progress: JobProgress,
 ): Effect.Effect<void, DatabaseError> =>
-  runDatabase(DatabaseMessage.recordProgress, (): void => {
-    database
-      .update(jobs)
-      .set({ progressStep: progress.completed, progressSteps: progress.total })
-      .where(and(eq(jobs.id, id), eq(jobs.status, JobStatus.running)))
-      .run();
-  });
+  currentIsoTimestamp().pipe(
+    Effect.flatMap(
+      (nowIso: string): Effect.Effect<void, DatabaseError> =>
+        runDatabase(DatabaseMessage.recordProgress, (): void => {
+          database
+            .update(jobs)
+            .set({
+              progressSequence: advanceProgressSequence(),
+              progressStep: progress.completed,
+              progressSteps: progress.total,
+              updatedAt: nowIso,
+            })
+            .where(and(eq(jobs.id, id), eq(jobs.status, JobStatus.running)))
+            .run();
+        }),
+    ),
+  );
 
 /**
  * Applies one validated job state transition.

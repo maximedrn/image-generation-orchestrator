@@ -167,6 +167,7 @@ const createJobFixture = (id: string): Job => {
     cost: 5_242_880,
     createdAt: timestamp,
     id,
+    progressSequence: 0,
     request: JobRequestFixture,
     status: JobStatus.queued,
     updatedAt: timestamp,
