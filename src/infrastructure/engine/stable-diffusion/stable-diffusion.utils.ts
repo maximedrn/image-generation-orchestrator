@@ -73,8 +73,13 @@ const toEngineOutputFormats = (
 /**
  * Translates the native feature flags of the image mode.
  *
- * Unknown flags are dropped rather than surfaced: they name request fields the
- * platform does not expose, so nothing could ask for them.
+ * The native payload is a map of flag name to whether this build was launched
+ * with it, not a list of the enabled ones -- so this reads the map's own keys
+ * rather than trusting an enumeration the engine never sends. Unset and
+ * unrecognized flags are both dropped rather than surfaced: an unset flag
+ * names a request field this engine cannot serve, and an unrecognized one
+ * names a request field the platform does not expose, so nothing could ask
+ * for either.
  *
  * @param {StableDiffusionCapabilities} capabilities - Decoded native payload.
  * @returns {readonly EngineFeatureValue[]} Provider-neutral capabilities.
@@ -82,17 +87,20 @@ const toEngineOutputFormats = (
 const toEngineFeatures = (
   capabilities: StableDiffusionCapabilities,
 ): readonly EngineFeatureValue[] =>
-  (
+  Object.entries(
     capabilities.features_by_mode?.[StableDiffusionJobKind.imageGeneration] ??
-    []
-  ).flatMap((flag: string): readonly EngineFeatureValue[] =>
-    Option.match(Option.fromNullable(EngineFeatureByNativeFlag[flag]), {
-      onNone: (): readonly EngineFeatureValue[] => [],
-      onSome: (feature: EngineFeatureValue): readonly EngineFeatureValue[] => [
-        feature,
-      ],
-    }),
-  );
+      {},
+  )
+    .filter(([, enabled]: readonly [string, boolean]): boolean => enabled)
+    .map(([flag]: readonly [string, boolean]): string => flag)
+    .flatMap((flag: string): readonly EngineFeatureValue[] =>
+      Option.match(Option.fromNullable(EngineFeatureByNativeFlag[flag]), {
+        onNone: (): readonly EngineFeatureValue[] => [],
+        onSome: (
+          feature: EngineFeatureValue,
+        ): readonly EngineFeatureValue[] => [feature],
+      }),
+    );
 
 /**
  * Maps native engine capabilities to the provider-neutral port contract.

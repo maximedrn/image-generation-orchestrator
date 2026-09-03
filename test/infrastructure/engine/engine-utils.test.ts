@@ -49,18 +49,22 @@ describe("stable-diffusion.cpp request adapter", (): void => {
     ]);
   });
 
-  // The engine names each flag after the request field it unlocks, and one the
-  // platform does not expose is dropped rather than published as selectable.
-  test("translates the native feature flags it recognises", (): void => {
+  // The native payload is a map of flag name to whether this build was
+  // launched with it, confirmed against a real engine -- not a list of the
+  // enabled ones. The engine names each flag after the request field it
+  // unlocks; one this build was not launched with, and one the platform does
+  // not expose, are both dropped rather than published as selectable.
+  test("translates the native feature flags it recognises and was launched with", (): void => {
     const nativeCapabilities: StableDiffusionCapabilities = {
       features_by_mode: {
-        [StableDiffusionJobKind.imageGeneration]: [
-          StableDiffusionFeature.controlImage,
-          StableDiffusionFeature.initImage,
-          StableDiffusionFeature.maskImage,
-          StableDiffusionFeature.lora,
-          "cancel_generating",
-        ],
+        [StableDiffusionJobKind.imageGeneration]: {
+          [StableDiffusionFeature.controlImage]: true,
+          [StableDiffusionFeature.initImage]: true,
+          [StableDiffusionFeature.maskImage]: true,
+          [StableDiffusionFeature.lora]: true,
+          [StableDiffusionFeature.ipAdapterImage]: false,
+          cancel_generating: true,
+        },
       },
       output_formats_by_mode: {},
       supported_modes: [StableDiffusionJobKind.imageGeneration],

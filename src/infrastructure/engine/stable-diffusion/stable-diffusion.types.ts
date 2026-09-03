@@ -85,7 +85,14 @@ interface StableDiffusionUpscaler {
  * the platform publishes nothing selectable for it.
  */
 interface StableDiffusionCapabilities {
-  readonly features_by_mode?: Readonly<Record<string, readonly string[]>>;
+  // Keyed by native flag name, valued by whether this build was launched with
+  // it -- not an array of the enabled names. Confirmed against a real engine:
+  // the same object also carries flags this adapter has no mapping for
+  // (`cache`, `cancel_generating`, `cancel_queued`, `vae_tiling`), which is
+  // why the consumer filters on truthiness rather than trusting every key.
+  readonly features_by_mode?: Readonly<
+    Record<string, Readonly<Record<string, boolean>>>
+  >;
   readonly loras?: readonly StableDiffusionLoraEntry[];
   readonly output_formats_by_mode: Readonly<Record<string, readonly string[]>>;
   readonly samplers?: readonly string[];
@@ -166,7 +173,7 @@ const StableDiffusionCapabilitiesSchema: Schema.Schema<StableDiffusionCapabiliti
     features_by_mode: Schema.optionalWith(
       Schema.Record({
         key: Schema.String,
-        value: Schema.Array(Schema.NonEmptyString),
+        value: Schema.Record({ key: Schema.String, value: Schema.Boolean }),
       }),
       { exact: true },
     ),
