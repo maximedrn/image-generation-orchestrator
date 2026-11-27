@@ -511,15 +511,16 @@ bun run dev
 
 ## Commands
 
-| Command          | Description              |
-| ---------------- | ------------------------ |
-| `bun run dev`    | Start development        |
-| `bun run build`  | Build the release binary |
-| `bun run verify` | Run all checks           |
-
-`bun run lint:check` runs Biome and the compiler-backed policy checks. The policy baseline tracks inherited diagnostics, which can
-be reviewed in full with `bun run lint:policy`.
-| `bun test` | Run tests |
-| `bun run docs` | Generate the code reference |
-| `bun run docs:serve` | Serve the code reference |
+| Command                     | Description                 |
+| --------------------------- | --------------------------- |
+| `bun run dev`               | Start development           |
+| `bun run build`             | Build the release binary    |
+| `bun run verify`            | Run all checks              |
+| `bun test`                  | Run tests                   |
+| `bun run docs`              | Generate the code reference |
+| `bun run docs:serve`        | Serve the code reference    |
 | `bun run database:generate` | Generate Drizzle migrations |
+
+`bun run lint:check` runs Biome and the compiler-backed policy checks. Install ripgrep (`rg`) to run these checks locally.
+The policy baseline tracks inherited diagnostics, which can be reviewed in
+full with `bun run lint:policy`.
