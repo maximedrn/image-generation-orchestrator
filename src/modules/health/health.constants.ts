@@ -7,6 +7,12 @@ const HealthStatus = {
 /** Operator-facing readiness failure message. */
 const HealthMessage = {
   noUsableEngine: "no inference engine supports image generation",
+  probeTimedOut: "readiness probe timed out",
 } as const;
 
-export { HealthMessage, HealthStatus };
+/** Maximum time one readiness request may wait for dependencies. */
+const HealthTiming = {
+  readinessTimeoutMs: 3000,
+} as const;
+
+export { HealthMessage, HealthStatus, HealthTiming };

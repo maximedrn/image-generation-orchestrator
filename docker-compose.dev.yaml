@@ -64,7 +64,7 @@ services:
       - path: .env
         required: false
     ports:
-      - ${PLATFORM_PORT:-3000}:3000
+      - "${PLATFORM_BIND_ADDRESS:-127.0.0.1}:${PLATFORM_PORT:-3000}:3000"
     pids_limit: 256
     healthcheck:
       test:
@@ -96,30 +96,30 @@ services:
 
   engine-cpu:
     <<: *engine-common
-    profiles: ["cpu"]
+    profiles: [ "cpu" ]
     build: &engine-build
       context: .
       dockerfile: config/docker/engine.Dockerfile
 
   engine-cuda:
     <<: *engine-common
-    profiles: ["cuda"]
+    profiles: [ "cuda" ]
     build:
       <<: *engine-build
       args:
-        BUILD_IMAGE: nvidia/cuda:13.3.1-devel-ubuntu26.04
-        RUNTIME_IMAGE: nvidia/cuda:13.3.1-runtime-ubuntu26.04
+        BUILD_IMAGE: nvidia/cuda:13.5.0-devel-ubuntu26.04
+        RUNTIME_IMAGE: nvidia/cuda:13.5.0-runtime-ubuntu26.04
         SD_CMAKE_FLAGS: -DSD_CUDA=ON
     gpus: all
 
   engine-rocm:
     <<: *engine-common
-    profiles: ["rocm"]
+    profiles: [ "rocm" ]
     build:
       <<: *engine-build
       args:
-        BUILD_IMAGE: rocm/dev-ubuntu-26.04:7.14.0-full
-        RUNTIME_IMAGE: rocm/dev-ubuntu-26.04:7.14.0-full
+        BUILD_IMAGE: rocm/dev-ubuntu-26.04:10.1.0-full
+        RUNTIME_IMAGE: rocm/dev-ubuntu-26.04:10.1.0-full
         RUNTIME_PACKAGES: ""
         SD_CMAKE_FLAGS: -DSD_HIPBLAS=ON
     devices:
@@ -131,7 +131,7 @@ services:
 
   engine-vulkan:
     <<: *engine-common
-    profiles: ["vulkan"]
+    profiles: [ "vulkan" ]
     build:
       <<: *engine-build
       args:

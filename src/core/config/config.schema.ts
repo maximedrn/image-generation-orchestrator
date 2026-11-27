@@ -86,6 +86,13 @@ const QueueSchema = Schema.Struct({
  * on the environment.
  */
 const CallbacksSchema = Schema.Struct({
+  allowedUrls: Schema.optionalWith(Schema.Array(NonEmptyString), {
+    /**
+     * Supplies the default callback destinations.
+     * @return {readonly string[]} Empty list until configured.
+     */
+    default: (): readonly string[] => [],
+  }),
   // Plain HTTP is off unless an operator turns it on. A signed body over HTTP
   // is still readable by anything on the path, and a generation result says
   // what a user asked for.

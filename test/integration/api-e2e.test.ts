@@ -1,10 +1,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { ModelFeature } from "@app/core/config/config.constants";
-import { HttpErrorCode } from "@app/core/http/http.constants";
+import {
+  HttpCacheControl,
+  HttpErrorCode,
+  HttpHeader,
+} from "@app/core/http/http.constants";
 import type { PublicErrorResponse } from "@app/core/http/http.types";
+import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { ResultStorage } from "@app/infrastructure/storage/storage.service";
 import type { InputImageResponse } from "@app/modules/images/image.types";
-import { JobMode, JobStatus } from "@app/modules/jobs/job.constants";
-import type { JobResponse } from "@app/modules/jobs/job.types";
+import {
+  JobMode,
+  JobStatus,
+  OutputFormat,
+  OutputMimeType,
+} from "@app/modules/jobs/job.constants";
+import type { JobResponse, JobResult } from "@app/modules/jobs/job.types";
 import type { ModelView } from "@app/modules/models/model.types";
 import type { NestFastifyApplication } from "@nestjs/platform-fastify";
 import {
@@ -19,7 +30,13 @@ import {
   JobRequestFixture,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
-import { TestHttpMethod, TestRoute } from "@test/fixtures/test.constants";
+import {
+  TestHttpMethod,
+  TestImagePayload,
+  TestInstant,
+  TestRoute,
+} from "@test/fixtures/test.constants";
+import { Effect } from "effect";
 import type { LightMyRequestResponse } from "fastify";
 
 /** Applications opened by the running test. */
@@ -122,7 +139,7 @@ describe("public job api over the real runtime", (): void => {
     expect(catalog[0]?.loras).toEqual([{ name: TestIdentifier.lora }]);
   });
 
-  test("reports 404 for an unknown job and for an unpublished result", async (): Promise<void> => {
+  test("streams persisted results only after the job succeeds", async (): Promise<void> => {
     const app: NestFastifyApplication = await openApiApp(OpenApps);
     const missing: LightMyRequestResponse = await app.inject({
       headers: AuthHeader,
@@ -141,13 +158,55 @@ describe("public job api over the real runtime", (): void => {
       url: TestRoute.jobCollection,
     });
     const job: JobResponse = created.json<JobResponse>();
+    const url: string = `/v1/jobs/${job.id}/results/0`;
     // The job is still queued, so its results must not be readable yet.
     const result: LightMyRequestResponse = await app.inject({
       headers: AuthHeader,
       method: TestHttpMethod.get,
-      url: `/v1/jobs/${job.id}/results/0`,
+      url,
     });
     expect(result.statusCode).toBe(404);
+
+    const entry: ApiApp | undefined = OpenApps.at(0);
+    if (!entry) throw new Error("no application is open");
+    const stored: JobResult = await entry.harness.runtime.runPromise(
+      Effect.gen(function* publishFixtureResult() {
+        const repository: JobRepository = yield* JobRepository;
+        const storage: ResultStorage = yield* ResultStorage;
+        yield* repository.claim(job.id, TestInstant.farFuture, 1);
+        const metadata: JobResult = yield* storage.writeBase64(
+          job.id,
+          0,
+          OutputFormat.png,
+          TestImagePayload.short,
+        );
+        yield* repository.saveResults([metadata]);
+        yield* repository.transition({
+          changes: {},
+          from: JobStatus.running,
+          id: job.id,
+          to: JobStatus.succeeded,
+        });
+        return metadata;
+      }),
+    );
+    const published: LightMyRequestResponse = await app.inject({
+      headers: AuthHeader,
+      method: TestHttpMethod.get,
+      url,
+    });
+    expect(published.statusCode).toBe(200);
+    expect(published.rawPayload.toString("base64")).toBe(
+      TestImagePayload.short,
+    );
+    expect(published.headers[HttpHeader.contentType]).toBe(OutputMimeType.png);
+    expect(published.headers[HttpHeader.contentLength]).toBe(
+      String(stored.sizeBytes),
+    );
+    expect(published.headers[HttpHeader.cacheControl]).toBe(
+      HttpCacheControl.result,
+    );
+    expect(published.headers[HttpHeader.etag]).toBe(`"${stored.sha256}"`);
   });
 
   test("replays a retried submission and refuses a reused key", async (): Promise<void> => {

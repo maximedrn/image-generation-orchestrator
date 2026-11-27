@@ -65,7 +65,7 @@ services:
       - path: .env
         required: false
     ports:
-      - ${PLATFORM_PORT:-3000}:3000
+      - "${PLATFORM_BIND_ADDRESS:-127.0.0.1}:${PLATFORM_PORT:-3000}:3000"
     pids_limit: 256
     healthcheck:
       test:
@@ -99,18 +99,18 @@ services:
 
   engine-cpu:
     <<: *engine-common
-    profiles: ["cpu"]
+    profiles: [ "cpu" ]
     image: ${PLATFORM_IMAGE_PREFIX:-ghcr.io/maximedrn/image-generation-orchestrator}/engine-cpu:${PLATFORM_VERSION:-latest}
 
   engine-cuda:
     <<: *engine-common
-    profiles: ["cuda"]
+    profiles: [ "cuda" ]
     image: ${PLATFORM_IMAGE_PREFIX:-ghcr.io/maximedrn/image-generation-orchestrator}/engine-cuda:${PLATFORM_VERSION:-latest}
     gpus: all
 
   engine-rocm:
     <<: *engine-common
-    profiles: ["rocm"]
+    profiles: [ "rocm" ]
     image: ${PLATFORM_IMAGE_PREFIX:-ghcr.io/maximedrn/image-generation-orchestrator}/engine-rocm:${PLATFORM_VERSION:-latest}
     devices:
       - /dev/kfd:/dev/kfd
@@ -121,7 +121,7 @@ services:
 
   engine-vulkan:
     <<: *engine-common
-    profiles: ["vulkan"]
+    profiles: [ "vulkan" ]
     image: ${PLATFORM_IMAGE_PREFIX:-ghcr.io/maximedrn/image-generation-orchestrator}/engine-vulkan:${PLATFORM_VERSION:-latest}
     devices:
       - /dev/dri:/dev/dri

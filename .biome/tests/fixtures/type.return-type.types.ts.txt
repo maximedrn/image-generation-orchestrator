@@ -1,0 +1,2 @@
+export type WrappedResult<T extends (...args: never[]) => unknown> =
+  ReturnType<T>;

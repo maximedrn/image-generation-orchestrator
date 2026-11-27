@@ -3,6 +3,8 @@ import type { PlatformError } from "@app/core/errors/error.types";
 import {
   ConfigError,
   DatabaseError,
+  EngineBusyError,
+  EngineJobNotFoundError,
   EngineProtocolError,
   EngineRejectedError,
   EngineUnavailableError,
@@ -10,6 +12,7 @@ import {
   JobNotCancellableError,
   JobNotFoundError,
   LimitExceededError,
+  ModelDownloadError,
   QueueFullError,
   RateLimitedError,
   StorageError,
@@ -17,12 +20,16 @@ import {
 } from "@app/core/errors/error.types";
 import { HttpErrorCode, HttpErrorMessage } from "@app/core/http/http.constants";
 import type { PublicErrorResponse } from "@app/core/http/http.types";
-import { mapPlatformErrorToHttp } from "@app/core/http/http-error.helpers";
+import {
+  mapInfrastructureError,
+  mapPlatformErrorToHttp,
+  mapRequestError,
+} from "@app/core/http/http-error.helpers";
 import type { PublicHttpException } from "@app/core/http/public-http.types";
 import { JobLimitName } from "@app/modules/jobs/job.constants";
 import { HttpStatus } from "@nestjs/common";
 import { TestIdentifier } from "@test/fixtures/platform.fixture";
-import { Option } from "effect";
+import { Data, Option } from "effect";
 
 /** Safe request message expected to survive transport mapping. */
 const SafeRequestMessage: string = "request violates a public constraint";
@@ -62,6 +69,30 @@ const ErrorMappingCases: readonly ErrorMappingCase[] = [
     status: HttpStatus.SERVICE_UNAVAILABLE,
   },
   {
+    error: new EngineBusyError({
+      engineId: TestIdentifier.engine,
+      message: "private engine workload detail",
+    }),
+    expected: {
+      code: HttpErrorCode.engineProtocol,
+      message: HttpErrorMessage.engineProtocol,
+    },
+    name: "redacts engine busy failures",
+    status: HttpStatus.BAD_GATEWAY,
+  },
+  {
+    error: new EngineJobNotFoundError({
+      engineId: TestIdentifier.engine,
+      message: "private remote job detail",
+    }),
+    expected: {
+      code: HttpErrorCode.engineProtocol,
+      message: HttpErrorMessage.engineProtocol,
+    },
+    name: "redacts missing remote jobs",
+    status: HttpStatus.BAD_GATEWAY,
+  },
+  {
     error: new EngineProtocolError({
       engineId: TestIdentifier.engine,
       message: "private malformed payload details",
@@ -96,6 +127,18 @@ const ErrorMappingCases: readonly ErrorMappingCase[] = [
       message: HttpErrorMessage.engineUnavailable,
     },
     name: "redacts engine availability failures",
+    status: HttpStatus.SERVICE_UNAVAILABLE,
+  },
+  {
+    error: new ModelDownloadError({
+      message: "private model download detail",
+      model: TestIdentifier.model,
+    }),
+    expected: {
+      code: HttpErrorCode.storageUnavailable,
+      message: HttpErrorMessage.storageUnavailable,
+    },
+    name: "redacts model download failures",
     status: HttpStatus.SERVICE_UNAVAILABLE,
   },
   {
@@ -196,6 +239,24 @@ const readResponse = (exception: PublicHttpException): PublicErrorResponse =>
   exception.getResponse();
 
 describe("HTTP error mapper", (): void => {
+  test("redacts unknown runtime errors in every mapper", (): void => {
+    const error: never = new (Data.TaggedError("UnknownError"))(
+      undefined,
+    ) as never;
+    const responses: readonly PublicHttpException[] = [
+      mapInfrastructureError(error),
+      mapPlatformErrorToHttp(error),
+      mapRequestError(error),
+    ];
+    for (const response of responses) {
+      expect(response.getStatus()).toBe(HttpStatus.INTERNAL_SERVER_ERROR);
+      expect(readResponse(response)).toEqual({
+        code: HttpErrorCode.internal,
+        message: HttpErrorMessage.internal,
+      });
+    }
+  });
+
   for (const mappingCase of ErrorMappingCases) {
     test(mappingCase.name, (): void => {
       const exception: PublicHttpException = mapPlatformErrorToHttp(

@@ -95,7 +95,7 @@ const deliver = (
 };
 
 /**
- * Follows one job for as long as the socket is open.
+ * Reads a snapshot on connect, then follows the job while the socket is open.
  *
  * The row is re-read rather than pushed to. That makes the snapshot a
  * subscriber gets on connect and the stream it gets afterwards one code path,
@@ -119,13 +119,18 @@ const followJob = (
   const state: SubscriptionState = {
     lastSequence: InitialSubscriberSequence,
   };
-  const timer: Timer = setInterval((): void => {
+  let reading: boolean = false;
+  const poll = (): void => {
     if (socket.readyState !== OpenSocketState) {
       clearInterval(timer);
       return;
     }
+    if (reading) return;
+    reading = true;
     runtime.runPromise(readJob(jobId)).then(
       (found: Option.Option<Job>): void => {
+        reading = false;
+        if (socket.readyState !== OpenSocketState) return;
         if (Option.isNone(found)) {
           clearInterval(timer);
           socket.close(
@@ -139,9 +144,13 @@ const followJob = (
       // A database blip is not news about the job. The socket stays open and
       // the next tick asks again, because the alternative -- closing -- looks
       // to a subscriber exactly like the job having ended.
-      (): void => undefined,
+      (): void => {
+        reading = false;
+      },
     );
-  }, intervalMs);
+  };
+  const timer: Timer = setInterval(poll, intervalMs);
+  poll();
 };
 
 /**
@@ -230,7 +239,7 @@ const registerProgressSocket = (
       },
       (socket, request): void => {
         state.upgraded = true;
-        const parameters = request.params as Record<string, string>;
+        const parameters = request.params as Partial<Record<string, string>>;
         followJob(
           socket as unknown as ProgressSocket,
           parameters[HttpParameter.jobId] ?? "",

@@ -86,8 +86,10 @@ const receiverAnswering = (
           request.body._tag === "Uint8Array"
             ? new TextDecoder().decode(request.body.body)
             : "";
+        const headers: Readonly<Partial<Record<string, string>>> =
+          request.headers;
         const timestamp: string =
-          request.headers[DeliverySignature.timestampHeader] ?? "";
+          headers[DeliverySignature.timestampHeader] ?? "";
         const expected: string = `${DeliverySignature.prefix}${new Bun.CryptoHasher(
           "sha256",
           TestCallback.secret,
@@ -96,7 +98,7 @@ const receiverAnswering = (
           .digest("hex")}`;
         log.push({
           body,
-          keyId: request.headers[DeliverySignature.keyHeader] ?? "",
+          keyId: headers[DeliverySignature.keyHeader] ?? "",
           verified:
             request.headers[DeliverySignature.signatureHeader] === expected,
         });

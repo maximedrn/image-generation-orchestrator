@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.19
-FROM oven/bun:1.3.14-alpine AS build
+FROM oven/bun:1.4.5-alpine AS build
 
 WORKDIR /workspace
 
@@ -16,7 +16,7 @@ COPY src ./src
 
 RUN bun run build
 
-FROM alpine:3.24.1 AS runtime
+FROM alpine:3.24.4 AS runtime
 
 # The data directory must exist and be owned before the volume is mounted:
 # Docker seeds a fresh named volume from the image, so a missing directory

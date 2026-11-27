@@ -38,6 +38,7 @@ interface QueueConfig {
  * is refused rather than accepted and silently never answered.
  */
 interface CallbacksConfig {
+  readonly allowedUrls: readonly string[];
   readonly allowInsecure: boolean;
   readonly allowPrivateHosts: boolean;
   readonly keyId: string;
@@ -139,6 +140,7 @@ interface PlatformConfig {
 interface ConfigOverlay {
   readonly apiKey: string;
   readonly callbackSecret: string;
+  readonly callbackUrl?: string | undefined;
   readonly engineBackend?: EngineBackendValue;
   readonly engineUrl?: string;
   readonly modelDirectory: string;

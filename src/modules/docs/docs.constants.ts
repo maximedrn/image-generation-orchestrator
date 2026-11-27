@@ -40,7 +40,7 @@ const DocsTag = {
 /** What each group covers. */
 const DocsTagDescription = {
   engines: "Inference engines the scheduler can reach.",
-  health: "Unauthenticated probes for container runtimes and load balancers.",
+  health: "Process liveness and authenticated dependency readiness probes.",
   images: "Uploading the images a generation is conditioned on.",
   jobs: "Submitting, following and cancelling generations.",
   metrics: "Queue and engine counters.",

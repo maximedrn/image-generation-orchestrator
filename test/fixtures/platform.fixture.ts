@@ -30,6 +30,7 @@ import { Option } from "effect";
 
 /** Callback settings every test that exercises delivery shares. */
 const TestCallback = {
+  allowedUrls: ["https://93.184.216.34/hook"],
   allowInsecure: true,
   allowPrivateHosts: false,
   keyId: "v1",

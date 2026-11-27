@@ -56,7 +56,13 @@ const mergeConfig = (
   overlay: ConfigOverlay,
 ): PlatformConfig => ({
   ...decoded,
-  callbacks: { ...decoded.callbacks, secret: overlay.callbackSecret },
+  callbacks: {
+    ...decoded.callbacks,
+    allowedUrls: overlay.callbackUrl
+      ? [...decoded.callbacks.allowedUrls, overlay.callbackUrl]
+      : decoded.callbacks.allowedUrls,
+    secret: overlay.callbackSecret,
+  },
   engines: decoded.engines.map(
     (engine: EngineConfig): EngineConfig => overlayEngine(engine, overlay),
   ),

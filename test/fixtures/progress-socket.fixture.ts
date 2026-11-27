@@ -8,6 +8,9 @@ const HttpSchemePattern: RegExp = /^http/u;
 /** How long a test waits for a frame before declaring the socket silent. */
 const FrameWaitMs: number = 2500;
 
+/** A poll interval longer than the snapshot test is willing to wait. */
+const SlowSocketPollMs: number = 3000;
+
 /** How often a waiting test re-inspects what has arrived. */
 const FrameCheckMs: number = 5;
 
@@ -95,4 +98,4 @@ const subscribeToProgress = (
 };
 
 export type { ProgressSubscription };
-export { NoCloseCode, progressUrl, subscribeToProgress };
+export { NoCloseCode, progressUrl, SlowSocketPollMs, subscribeToProgress };

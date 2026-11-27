@@ -110,7 +110,7 @@ const documentedOperations = (document: OpenApiDocument): Set<string> => {
  * @returns {string} Route with templated parameters.
  */
 const toTemplate = (route: string): string =>
-  route.replaceAll(/:([A-Za-z]+)/g, "{$1}");
+  route.replaceAll(/:(?<parameter>[A-Za-z]+)/gu, "{$<parameter>}");
 
 /**
  * Orders two routes so both sides of the comparison line up.
@@ -156,7 +156,9 @@ describe("openapi document", (): void => {
     const referenced: readonly string[] = [
       ...new Set(
         [
-          ...serialized.matchAll(/"\$ref":"#\/components\/schemas\/([^"]+)"/g),
+          ...serialized.matchAll(
+            /"\$ref":"#\/components\/schemas\/(?<schema>[^"]+)"/gu,
+          ),
         ].map((match: RegExpMatchArray): string => match[1] ?? ""),
       ),
     ];

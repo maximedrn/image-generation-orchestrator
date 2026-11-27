@@ -5,7 +5,7 @@ pre-commit:
   parallel: false
   jobs:
     - name: format
-      glob: "*.{ts,json,jsonc,css,html,yml,yaml,grit}"
+      glob: "*.{ts,json,jsonc,css,html,yml,yaml}"
       run: bunx @biomejs/biome check --write --no-errors-on-unmatched {staged_files}
       stage_fixed: true
 

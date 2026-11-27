@@ -90,26 +90,26 @@ models:
   realistic-vision:
     maxWidth: 2048
     maxHeight: 2048
-    features: ["image-to-image", "inpaint", "lora", "hires"]
+    features: [ "image-to-image", "inpaint", "lora", "hires" ]
   realistic-vision-depth:
     maxWidth: 2048
     maxHeight: 2048
-    features: ["control-net", "image-to-image", "inpaint", "lora"]
+    features: [ "control-net", "image-to-image", "inpaint", "lora" ]
 
 engines:
   - id: "primary"
-    models: ["realistic-vision"]
+    models: [ "realistic-vision" ]
     url: "http://engine:8080"
     # …
   - id: "depth"
-    models: ["realistic-vision-depth"]
+    models: [ "realistic-vision-depth" ]
     url: "http://engine-depth:8080"
     # …
 ```
 
 `features` is what the platform validates a request against, so it must match the flags the engine was launched with. A request using anything the alias does not declare is rejected before it is queued, and readiness warns when an engine does not report a capability one of its aliases promises.
 
-What is selectable *within* an alias - LoRAs, samplers, schedulers, upscalers - is discovered from the engine and published by [`/v1/models`](#list-available-models).
+What is selectable _within_ an alias - LoRAs, samplers, schedulers, upscalers - is discovered from the engine and published by [`/v1/models`](#list-available-models).
 
 ## Quickstart
 
@@ -127,8 +127,19 @@ bun run dev
 
 ## API
 
-Every `/v1` route requires the API key as a bearer token. The health probes are
-the only unauthenticated routes.
+Job and engine routes and `/health/ready` require the platform bearer key.
+Keep that key with trusted callers. Job access is shared by its holders.
+The liveness probe and API documentation are public.
+
+Docker Compose publishes the API on loopback by default. For remote clients,
+place an HTTPS proxy in front of it or set `PLATFORM_BIND_ADDRESS` to a
+specific interface on a trusted network.
+
+Configure each callback receiver by its exact URL in `callbacks.allowedUrls`
+or `PLATFORM_CALLBACK_URL`. Set `PLATFORM_CALLBACK_SECRET` to enable signing.
+Keep HTTPS and public address checks enabled for external receivers.
+For a private HTTP receiver in local development, register the exact URL
+and enable `callbacks.allowInsecure` and `callbacks.allowPrivateHosts`.
 
 ```http
 Authorization: Bearer ${PLATFORM_API_KEY}
@@ -150,10 +161,10 @@ Authorization: Bearer ${PLATFORM_API_KEY}
 
 The machine-readable contract is served by the platform itself:
 
-| Route              | Description                        |
-| ------------------ | ---------------------------------- |
-| `/v1/docs`         | Swagger UI reference               |
-| `/v1/openapi.json` | OpenAPI 3.1 document               |
+| Route              | Description          |
+| ------------------ | -------------------- |
+| `/v1/docs`         | Swagger UI reference |
+| `/v1/openapi.json` | OpenAPI 3.1 document |
 
 Both are unauthenticated: a specification a client cannot read without already
 holding a key is of no use to the tooling that consumes it.
@@ -229,11 +240,11 @@ Accepts the request into the durable queue and returns immediately with status `
 
 `mode` decides the image inputs, and defaults to `text-to-image`:
 
-| `mode`           | Requires           | Meaning                          |
-| ---------------- | ------------------ | -------------------------------- |
-| `text-to-image`  | -                  | Conditioned on the prompt alone  |
-| `image-to-image` | `image`            | Repaints an existing image       |
-| `inpaint`        | `image` and `mask` | Repaints only the masked region  |
+| `mode`           | Requires           | Meaning                         |
+| ---------------- | ------------------ | ------------------------------- |
+| `text-to-image`  | -                  | Conditioned on the prompt alone |
+| `image-to-image` | `image`            | Repaints an existing image      |
+| `inpaint`        | `image` and `mask` | Repaints only the masked region |
 
 Everything else is an optional modifier that combines with any mode: `loras`, `controlNet`, `ipAdapter`, `referenceImages`, `hires`, `sampler`, `scheduler`, `clipSkip`, `eta` and `guidance`.
 
@@ -471,10 +482,12 @@ curl http://localhost:3000/health/live
 
 ### Readiness check
 
-Probes durable storage and every configured engine. Answers `503` while no engine can serve a generation, which keeps traffic away during startup and while models are still downloading.
+Probes durable storage and every configured engine with a three-second
+deadline. Answers `503` when readiness cannot be established in that time.
 
 ```bash
-curl http://localhost:3000/health/ready
+curl http://localhost:3000/health/ready \
+    -H "authorization: Bearer ${PLATFORM_API_KEY}"
 ```
 
 ```json
@@ -498,12 +511,16 @@ bun run dev
 
 ## Commands
 
-| Command                     | Description                 |
-| --------------------------- | --------------------------- |
-| `bun run dev`               | Start development           |
-| `bun run build`             | Build the release binary    |
-| `bun run verify`            | Run all checks              |
-| `bun test`                  | Run tests                   |
-| `bun run docs`              | Generate the code reference |
-| `bun run docs:serve`        | Serve the code reference    |
+| Command          | Description              |
+| ---------------- | ------------------------ |
+| `bun run dev`    | Start development        |
+| `bun run build`  | Build the release binary |
+| `bun run verify` | Run all checks           |
+
+`bun run lint:check` runs Biome and the compiler-backed rules from
+`clothing-app`. The policy baseline tracks inherited diagnostics, which can
+be reviewed in full with `bun run lint:policy`.
+| `bun test` | Run tests |
+| `bun run docs` | Generate the code reference |
+| `bun run docs:serve` | Serve the code reference |
 | `bun run database:generate` | Generate Drizzle migrations |
