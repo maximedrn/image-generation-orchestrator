@@ -7,7 +7,7 @@ ARG RUNTIME_IMAGE=ubuntu:26.04
 
 FROM ${BUILD_IMAGE} AS build
 
-ARG SDCPP_COMMIT=de298c225bed97c3f9026b73cd7b71e7879bd41b
+ARG SDCPP_COMMIT=e637c7bccd35aa8841d67fb942ba72918176826c
 # Empty means "every core the builder has". Set it to cap parallelism on a
 # machine that has to stay responsive during the compile.
 ARG BUILD_JOBS=""
@@ -36,8 +36,7 @@ RUN git init --quiet . \
   && git checkout --quiet FETCH_HEAD \
   && git submodule update --init --recursive --depth 1
 
-# Applied after the checkout so a SDCPP_COMMIT bump that invalidates them fails
-# the build loudly, instead of silently producing an image without progress.
+# Keeps the orchestrator's whole-job counter atop native sampling progress.
 COPY config/docker/patches/ /patches/
 RUN git apply --verbose /patches/*.patch
 
@@ -52,7 +51,7 @@ RUN --mount=type=cache,target=/root/.cache/ccache,sharing=locked \
     -DSD_BUILD_SHARED_GGML_LIB=OFF \
     -DGGML_NATIVE=OFF \
     ${SD_CMAKE_FLAGS} \
-  && cmake --build build --config Release \
+  && cmake --build build --config Release --target sd-server \
     --parallel "${BUILD_JOBS:-$(nproc)}" \
   && ccache --show-stats
 

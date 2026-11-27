@@ -38,6 +38,8 @@ const FakeRemoteJobId: string = TestRemoteJobId.endToEnd;
 
 /** Engine behaviour a scenario needs from the fake inference backend. */
 interface EngineBehaviour {
+  /** Leaves capability probes pending until they are interrupted. */
+  readonly capabilitiesHang?: boolean;
   /** LoRAs advertised by the capabilities probe. */
   readonly loras?: readonly EngineLora[];
   /** Formats advertised by the capabilities probe. */
@@ -89,20 +91,22 @@ const createFakeGatewayLayer = (
     cancel: (): Effect.Effect<EngineJob, EngineGatewayError> =>
       Effect.succeed({ ...terminalJob, status: EngineJobStatus.cancelled }),
     capabilities: (): Effect.Effect<EngineCapabilities, EngineGatewayError> =>
-      Effect.succeed({
-        features: FakeEngineFeatures,
-        loras: behaviour.loras ?? [
-          {
-            name: TestIdentifier.lora,
-            path: "loras/detail-tweaker.safetensors",
-          },
-        ],
-        outputFormats: [...(behaviour.outputFormats ?? [OutputFormat.png])],
-        samplers: behaviour.samplers ?? [],
-        schedulers: [],
-        supportsImageGeneration: behaviour.supportsImageGeneration ?? true,
-        upscalers: [],
-      }),
+      behaviour.capabilitiesHang
+        ? Effect.never
+        : Effect.succeed({
+            features: FakeEngineFeatures,
+            loras: behaviour.loras ?? [
+              {
+                name: TestIdentifier.lora,
+                path: "loras/detail-tweaker.safetensors",
+              },
+            ],
+            outputFormats: [...(behaviour.outputFormats ?? [OutputFormat.png])],
+            samplers: behaviour.samplers ?? [],
+            schedulers: [],
+            supportsImageGeneration: behaviour.supportsImageGeneration ?? true,
+            upscalers: [],
+          }),
     poll: (): Effect.Effect<EngineJob, EngineGatewayError> =>
       Effect.succeed(terminalJob),
     submit: (): Effect.Effect<EngineSubmission, EngineGatewayError> =>
@@ -116,6 +120,7 @@ interface RuntimeOptions {
   readonly engine?: EngineBehaviour;
   /** Left at zero so the background dispatcher never claims a queued job. */
   readonly maxRunningJobs?: number;
+  readonly pollIntervalMs?: number;
 }
 
 /**
@@ -137,7 +142,7 @@ const createRuntimeHarness = (options: RuntimeOptions = {}): RuntimeHarness => {
     queue: {
       ...base.queue,
       maxRunningJobs: options.maxRunningJobs ?? 0,
-      pollIntervalMs: 5,
+      pollIntervalMs: options.pollIntervalMs ?? 5,
       recoveryIntervalSeconds: 60,
     },
   };

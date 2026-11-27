@@ -18,6 +18,11 @@ const EnvironmentName = {
   modelUrl: "MODEL__DEMO",
 } as const;
 
+/** Additional receiver configured through the environment overlay. */
+const CallbackEndpoint = {
+  receiver: "https://callbacks.example.test/generation",
+} as const;
+
 /**
  * Minimal but complete YAML document accepted by the platform schema.
  *
@@ -98,6 +103,7 @@ const overlayEnvironment = (): Record<string, string> => {
   environment[EnvironmentName.modelDigest] = "a".repeat(64);
   environment[EnvironmentName.modelUrl] =
     "https://example.invalid/demo.safetensors";
+  environment[ConfigEnvironment.callbackUrl] = CallbackEndpoint.receiver;
   return environment;
 };
 
@@ -151,6 +157,9 @@ describe("live configuration layer", (): void => {
     expect(Either.isRight(loaded)).toBe(true);
     if (Either.isRight(loaded)) {
       expect(loaded.right.modelSource.downloads).toHaveLength(1);
+      expect(loaded.right.callbacks.allowedUrls).toEqual([
+        CallbackEndpoint.receiver,
+      ]);
       expect(loaded.right.modelSource.downloads[0]?.sha256).toBe(
         "a".repeat(64),
       );

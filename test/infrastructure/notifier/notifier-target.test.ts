@@ -14,6 +14,28 @@ import { Effect, Option } from "effect";
 /** Policy that refuses plain HTTP, which is what a deployment ships with. */
 const Strict: CallbacksConfig = { ...TestCallback, allowInsecure: false };
 
+/** Callback destinations used by the policy fixtures. */
+const Target = {
+  internal: [
+    "https://127.0.0.1/hook",
+    "https://169.254.169.254/hook",
+    "https://10.0.0.1/hook",
+    "https://[::1]/hook",
+  ],
+  invalid: [
+    "not a url",
+    "file:///tmp/callback",
+    "https://example.test/hook#fragment",
+    "https://fixture:fixture@example.test/hook",
+  ],
+  privateHttp: "http://127.0.0.1/hook",
+  privateHttps: "https://127.0.0.1/hook",
+  publicHttp: "http://93.184.216.34/hook",
+  publicHttps: "https://93.184.216.34/hook",
+  unregistered: "https://93.184.216.34/unregistered",
+  unresolved: "https://this-name-does-not-resolve.invalid/hook",
+} as const;
+
 /**
  * Asks whether the platform would deliver to a URL.
  *
@@ -148,37 +170,61 @@ describe("which addresses count as reachable by the public internet", (): void =
 });
 
 describe("which callback URLs the platform will deliver to", (): void => {
+  test("requires a registered callback destination", async (): Promise<void> => {
+    expect(await deliverable(Target.unregistered)).toBe(false);
+  });
+
   test("refuses a URL pointing at something only it can reach", async (): Promise<void> => {
-    for (const host of ["127.0.0.1", "169.254.169.254", "10.0.0.1", "[::1]"]) {
-      expect(await deliverable(`https://${host}/hook`)).toBe(false);
+    const urls: readonly string[] = Target.internal;
+    for (const url of urls) {
+      expect(await deliverable(url, { ...Strict, allowedUrls: [url] })).toBe(
+        false,
+      );
     }
   });
 
   test("refuses a name that does not resolve", async (): Promise<void> => {
-    expect(
-      await deliverable("https://this-name-does-not-resolve.invalid/hook"),
-    ).toBe(false);
+    const url: string = Target.unresolved;
+    expect(await deliverable(url, { ...Strict, allowedUrls: [url] })).toBe(
+      false,
+    );
   });
 
   test("accepts a public https address", async (): Promise<void> => {
-    expect(await deliverable("https://93.184.216.34/hook")).toBe(true);
+    expect(await deliverable(Target.publicHttps)).toBe(true);
   });
 
-  test("refuses plain http unless an operator allows it", async (): Promise<void> => {
-    // A signed body over plain HTTP is still readable by anything on the path,
-    // and a generation result says what its user asked for.
-    expect(await deliverable("http://93.184.216.34/hook")).toBe(false);
+  test("requires https on publicly routable endpoints", async (): Promise<void> => {
+    const url: string = Target.publicHttp;
+    const config: CallbacksConfig = { ...Strict, allowedUrls: [url] };
+    expect(await deliverable(url, config)).toBe(false);
     expect(
-      await deliverable("http://93.184.216.34/hook", {
-        ...Strict,
+      await deliverable(url, {
+        ...config,
         allowInsecure: true,
+        allowPrivateHosts: true,
       }),
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  test("refuses a URL with no host at all", async (): Promise<void> => {
-    for (const url of ["not a url", "https:///hook", "file:///etc/passwd"]) {
-      expect(await deliverable(url)).toBe(false);
+  test("allows a registered private http receiver when both flags are on", async (): Promise<void> => {
+    const url: string = Target.privateHttp;
+    const config: CallbacksConfig = {
+      ...Strict,
+      allowedUrls: [url],
+      allowInsecure: true,
+      allowPrivateHosts: true,
+    };
+    expect(await deliverable(url, config)).toBe(true);
+    expect(await deliverable(Target.unregistered, config)).toBe(false);
+  });
+
+  test("refuses malformed or unsafe endpoint syntax", async (): Promise<void> => {
+    const urls: readonly string[] = Target.invalid;
+    for (const url of urls) {
+      expect(await deliverable(url, { ...Strict, allowedUrls: [url] })).toBe(
+        false,
+      );
     }
   });
 
@@ -186,10 +232,12 @@ describe("which callback URLs the platform will deliver to", (): void => {
     // The escape hatch a single-network deployment needs, and the reason it is
     // a setting rather than a default: with it off, the same address is
     // refused.
-    expect(await deliverable("https://127.0.0.1/hook")).toBe(false);
+    const url: string = Target.privateHttps;
+    const config: CallbacksConfig = { ...Strict, allowedUrls: [url] };
+    expect(await deliverable(url, config)).toBe(false);
     expect(
-      await deliverable("https://127.0.0.1/hook", {
-        ...Strict,
+      await deliverable(url, {
+        ...config,
         allowPrivateHosts: true,
       }),
     ).toBe(true);
@@ -198,9 +246,11 @@ describe("which callback URLs the platform will deliver to", (): void => {
   test("still refuses loopback when http is allowed", async (): Promise<void> => {
     // The two rules are independent. Letting an operator turn off TLS must not
     // quietly turn off the address check with it.
+    const url: string = Target.privateHttp;
     expect(
-      await deliverable("http://127.0.0.1/hook", {
+      await deliverable(url, {
         ...Strict,
+        allowedUrls: [url],
         allowInsecure: true,
       }),
     ).toBe(false);

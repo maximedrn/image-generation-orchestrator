@@ -6,9 +6,11 @@ import type {
   PublicErrorResponse,
 } from "@app/core/http/http.types";
 import { HealthStatus } from "@app/modules/health/health.constants";
+import { HttpStatus } from "@nestjs/common";
 import type { NestFastifyApplication } from "@nestjs/platform-fastify";
 import {
   type ApiApp,
+  AuthHeader,
   closeApiApps,
   openApiApp,
 } from "@test/fixtures/api-app.fixture";
@@ -21,6 +23,15 @@ const OpenApps: ApiApp[] = [];
 afterEach((): Promise<void> => closeApiApps(OpenApps));
 
 describe("health endpoints over the real runtime", (): void => {
+  test("requires credentials for readiness", async (): Promise<void> => {
+    const app: NestFastifyApplication = await openApiApp(OpenApps);
+    const response: LightMyRequestResponse = await app.inject({
+      method: TestHttpMethod.get,
+      url: TestRoute.healthReady,
+    });
+    expect(response.statusCode).toBe(HttpStatus.UNAUTHORIZED);
+  });
+
   test("reports liveness without touching any dependency", async (): Promise<void> => {
     const app: NestFastifyApplication = await openApiApp(OpenApps);
     const response: LightMyRequestResponse = await app.inject({
@@ -36,6 +47,7 @@ describe("health endpoints over the real runtime", (): void => {
   test("reports readiness once an engine advertises image generation", async (): Promise<void> => {
     const app: NestFastifyApplication = await openApiApp(OpenApps);
     const response: LightMyRequestResponse = await app.inject({
+      headers: AuthHeader,
       method: TestHttpMethod.get,
       url: TestRoute.healthReady,
     });
@@ -50,6 +62,7 @@ describe("health endpoints over the real runtime", (): void => {
       engine: { supportsImageGeneration: false },
     });
     const response: LightMyRequestResponse = await app.inject({
+      headers: AuthHeader,
       method: TestHttpMethod.get,
       url: TestRoute.healthReady,
     });
@@ -57,5 +70,17 @@ describe("health endpoints over the real runtime", (): void => {
     expect(response.json<PublicErrorResponse>().code).toBe(
       HttpErrorCode.engineUnavailable,
     );
+  });
+
+  test("returns an unavailable status when an engine probe hangs", async (): Promise<void> => {
+    const app: NestFastifyApplication = await openApiApp(OpenApps, {
+      engine: { capabilitiesHang: true },
+    });
+    const response: LightMyRequestResponse = await app.inject({
+      headers: AuthHeader,
+      method: TestHttpMethod.get,
+      url: TestRoute.healthReady,
+    });
+    expect(response.statusCode).toBe(HttpStatus.SERVICE_UNAVAILABLE);
   });
 });

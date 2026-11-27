@@ -1,24 +1,27 @@
 import type { CallbacksConfig } from "@app/core/config/config.types";
 import { isPublicAddress } from "@app/infrastructure/notifier/notifier-address.helpers";
 import { CallbackUrlProtocol } from "@app/modules/jobs/job.constants";
-import { Effect, Option } from "effect";
-
-/**
- * Whether a callback URL is one the platform will deliver to.
- *
- * Two questions, and both have to be answered before the platform makes the
- * request: is the scheme one it speaks, and does the name resolve only to
- * addresses the internet routes to.
- *
- * Asked twice in the job's life -- once at admission so the caller learns their
- * URL is refused while they are still holding the connection, and once
- * immediately before each delivery because that is the check that actually
- * protects. A name that resolved publicly at admission can resolve to loopback
- * an hour later, and the first check alone would be a formality.
- */
+import {
+  Effect,
+  Array as EffectArray,
+  String as EffectString,
+  Option,
+} from "effect";
 
 /** Address family requested: both, so an AAAA cannot slip past an A check. */
 const ResolveBoth = "any" as const;
+
+/** Address returned by the runtime resolver. */
+interface ResolvedAddress {
+  readonly address: string;
+}
+
+/**
+ * Evaluates the scope of one address returned by DNS.
+ * @param {string} address - Resolved address.
+ * @return {boolean} Whether the policy permits the address.
+ */
+type AddressPredicate = (address: string) => boolean;
 
 /**
  * Reads the host out of a URL, when it has a usable one.
@@ -31,7 +34,13 @@ const ResolveBoth = "any" as const;
  */
 const parseTarget = (url: string): Option.Option<URL> =>
   Option.fromNullable(URL.parse(url)).pipe(
-    Option.filter((parsed: URL): boolean => parsed.hostname.length > 0),
+    Option.filter(
+      (parsed: URL): boolean =>
+        Boolean(parsed.hostname) &&
+        !parsed.username &&
+        !parsed.password &&
+        !parsed.hash,
+    ),
   );
 
 /**
@@ -47,7 +56,9 @@ const parseTarget = (url: string): Option.Option<URL> =>
  */
 const hasAllowedScheme = (target: URL, config: CallbacksConfig): boolean =>
   target.protocol === CallbackUrlProtocol.https ||
-  (config.allowInsecure && target.protocol === CallbackUrlProtocol.http);
+  (config.allowInsecure &&
+    config.allowPrivateHosts &&
+    target.protocol === CallbackUrlProtocol.http);
 
 /**
  * Whether every address a host resolves to is on the public internet.
@@ -76,20 +87,68 @@ const resolvesPublicly = (
  * @returns {Effect.Effect<boolean>} Whether it resolves publicly.
  */
 const resolvesPubliclyStrict = (host: string): Effect.Effect<boolean> =>
+  resolvesTo(host, isPublicAddress);
+
+/**
+ * Verifies the address policy against every address returned by the resolver.
+ * @param {string} host - Destination hostname or address literal.
+ * @param {AddressPredicate} accept - Address policy.
+ * @return {Effect.Effect<boolean>} Whether all addresses pass the policy.
+ */
+const resolvesTo = (
+  host: string,
+  accept: AddressPredicate,
+): Effect.Effect<boolean> =>
   Effect.tryPromise({
     catch: (): boolean => false,
-    try: (): Promise<readonly { readonly address: string }[]> =>
+    /**
+     * Resolves both address families for the same destination.
+     * @return {Promise<readonly ResolvedAddress[]>} Resolved addresses.
+     */
+    try: (): Promise<readonly ResolvedAddress[]> =>
       Bun.dns.lookup(host, { family: ResolveBoth }),
   }).pipe(
     Effect.map(
-      (resolved: readonly { readonly address: string }[]): boolean =>
-        resolved.length > 0 &&
-        resolved.every((entry: { readonly address: string }): boolean =>
-          isPublicAddress(entry.address),
-        ),
+      (resolved: readonly ResolvedAddress[]): boolean =>
+        EffectArray.isNonEmptyReadonlyArray(resolved) &&
+        resolved.map(addressOf).every(accept),
     ),
     Effect.catchAll((): Effect.Effect<boolean> => Effect.succeed(false)),
   );
+
+/**
+ * Extracts the address for the selected destination policy.
+ * @param {ResolvedAddress} entry - A result returned by the resolver.
+ * @return {string} The address to inspect.
+ */
+const addressOf = (entry: ResolvedAddress): string => entry.address;
+
+/**
+ * Checks the address scope for a registered callback destination.
+ * @param {URL} target - Parsed and registered callback destination.
+ * @param {CallbacksConfig} config - Delivery policy.
+ * @return {Effect.Effect<boolean>} Whether the addresses can be used.
+ */
+const allowsAddress = (
+  target: URL,
+  config: CallbacksConfig,
+): Effect.Effect<boolean> => {
+  const host: string = EffectString.replace(
+    /^\[|\]$/gu,
+    EffectString.empty,
+  )(target.hostname);
+  return target.protocol === CallbackUrlProtocol.http
+    ? resolvesTo(host, isPrivateAddress)
+    : resolvesPublicly(host, config.allowPrivateHosts);
+};
+
+/**
+ * Matches a resolved address outside publicly routable ranges.
+ * @param {string} address - Address returned by the resolver.
+ * @return {boolean} Whether the address is private or local.
+ */
+const isPrivateAddress = (address: string): boolean =>
+  !isPublicAddress(address);
 
 /**
  * Whether the platform may post to this URL.
@@ -105,11 +164,8 @@ const isDeliverable = (
   Option.match(parseTarget(url), {
     onNone: (): Effect.Effect<boolean> => Effect.succeed(false),
     onSome: (target: URL): Effect.Effect<boolean> =>
-      hasAllowedScheme(target, config)
-        ? resolvesPublicly(
-            target.hostname.replace(/^\[|\]$/gu, ""),
-            config.allowPrivateHosts,
-          )
+      config.allowedUrls.includes(url) && hasAllowedScheme(target, config)
+        ? allowsAddress(target, config)
         : Effect.succeed(false),
   });
 

@@ -7,6 +7,7 @@ import type {
   HealthReadyResponse,
 } from "@app/core/http/http.types";
 import { HttpEffectService } from "@app/core/http/http-effect.service";
+import { BearerAuthGuard } from "@app/core/security/bearer-auth.guard";
 import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
 import type { EngineCatalogShape } from "@app/infrastructure/engine/catalog/engine-catalog.interface";
 import { EngineCatalog } from "@app/infrastructure/engine/catalog/engine-catalog.service";
@@ -15,13 +16,14 @@ import { EnginePool } from "@app/infrastructure/engine/pool/engine-pool.service"
 import {
   HealthMessage,
   HealthStatus,
+  HealthTiming,
 } from "@app/modules/health/health.constants";
 import { countReadyEngines } from "@app/modules/health/health.helpers";
 import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
-import { Controller, Get } from "@nestjs/common";
+import { Controller, Get, UseGuards } from "@nestjs/common";
 import { Effect } from "effect";
 
-/** Unauthenticated Kubernetes/Docker liveness and readiness endpoints. */
+/** HTTP probes for process liveness and dependency readiness. */
 @Controller()
 class HealthController {
   readonly #httpEffect: HttpEffectService;
@@ -51,6 +53,7 @@ class HealthController {
    * @returns {Promise<HealthReadyResponse>} Ready dependency summary.
    */
   @Get(HttpRoute.healthReady)
+  @UseGuards(BearerAuthGuard)
   ready(): Promise<HealthReadyResponse> {
     return this.#httpEffect.run(
       Effect.gen(function* readinessEffect() {
@@ -72,7 +75,19 @@ class HealthController {
           );
         }
         return { enginesAvailable, status: HealthStatus.ready };
-      }),
+      }).pipe(
+        Effect.timeoutFail({
+          duration: HealthTiming.readinessTimeoutMs,
+          /**
+           * Maps an expired probe to the public dependency failure.
+           * @return {EngineUnavailableError} Unavailable dependency response.
+           */
+          onTimeout: (): EngineUnavailableError =>
+            new EngineUnavailableError({
+              message: HealthMessage.probeTimedOut,
+            }),
+        }),
+      ),
     );
   }
 }

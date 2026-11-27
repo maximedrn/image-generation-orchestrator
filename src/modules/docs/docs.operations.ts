@@ -202,7 +202,7 @@ const healthLiveOperation: OpenApiOperation = {
   tags: [DocsTag.health],
 };
 
-/** Readiness operation, reachable without credentials. */
+/** Authenticated dependency readiness operation. */
 const healthReadyOperation: OpenApiOperation = {
   description: DocsOperation.healthReady,
   operationId: DocsOperationId.healthReady,
@@ -214,8 +214,8 @@ const healthReadyOperation: OpenApiOperation = {
     [DocsStatus.serviceUnavailable]: errorResponse(
       DocsResponse.serviceUnavailable,
     ),
+    [DocsStatus.unauthorized]: errorResponse(DocsResponse.unauthorized),
   },
-  security: [],
   summary: DocsSummary.healthReady,
   tags: [DocsTag.health],
 };

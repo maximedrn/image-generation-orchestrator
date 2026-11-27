@@ -9,7 +9,6 @@ import {
   ProgressEventType,
 } from "@app/modules/jobs/progress/progress.constants";
 import type { ProgressFrame } from "@app/modules/jobs/progress/progress.types";
-import type { NestFastifyApplication } from "@nestjs/platform-fastify";
 import {
   type ApiApp,
   AuthHeader,
@@ -21,6 +20,7 @@ import { JobRequestFixture } from "@test/fixtures/platform.fixture";
 import {
   NoCloseCode,
   type ProgressSubscription,
+  SlowSocketPollMs,
   subscribeToProgress,
 } from "@test/fixtures/progress-socket.fixture";
 import {
@@ -70,12 +70,12 @@ const slowPngBody = (): ReadableStream<Uint8Array> => {
 /**
  * Boots one application on a real port.
  *
+ * @param {Parameters<typeof openApiApp>[1]} options - Runtime options.
  * @returns {Promise<string>} Base URL the listener answers on.
  */
-const openListeningApp = async (): Promise<string> => {
-  const app: NestFastifyApplication = await openApiApp(OpenApps);
-  return listenApiApp(app);
-};
+const openListeningApp = async (
+  options?: Parameters<typeof openApiApp>[1],
+): Promise<string> => listenApiApp(await openApiApp(OpenApps, options));
 
 /**
  * Reaches the repository inside the application's own runtime.
@@ -115,7 +115,9 @@ const admitJob = async (index: number): Promise<string> => {
 
 describe("job progress over a websocket", (): void => {
   test("upgrades, and replays the current state on connect", async (): Promise<void> => {
-    const baseUrl: string = await openListeningApp();
+    const baseUrl: string = await openListeningApp({
+      pollIntervalMs: SlowSocketPollMs,
+    });
     const jobId: string = await admitJob(0);
     const repository: JobRepositoryShape = await repositoryOf(0);
     await Effect.runPromise(
@@ -126,8 +128,6 @@ describe("job progress over a websocket", (): void => {
       jobId,
       AuthHeader.authorization,
     );
-    // Connecting is a snapshot, not a subscription to what happens next: the
-    // claim happened before anyone was listening and is still reported.
     const frame: ProgressFrame = await subscription.waitFor(
       (candidate: ProgressFrame): boolean =>
         candidate.type === ProgressEventType.started,
@@ -195,8 +195,6 @@ describe("job progress over a websocket", (): void => {
       (candidate: ProgressFrame): boolean =>
         candidate.type === ProgressEventType.succeeded,
     );
-    // The platform hangs up rather than leaving a socket open on a job that
-    // can never say anything again.
     expect(await subscription.closed).toBe(ProgressCloseCode.normal);
   });
 

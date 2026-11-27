@@ -27,7 +27,7 @@ const TempDirVariable: string = "TMPDIR";
  * append `/name` without producing a doubled slash.
  */
 const TestTempRoot: string = (Bun.env[TempDirVariable] ?? "/tmp").replace(
-  /\/+$/,
+  /\/+$/u,
   "",
 );
 

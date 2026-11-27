@@ -1,5 +1,6 @@
 /** Optional NestJS/Fastify integrations this HTTP-only binary never loads. */
 const externalPackages: readonly string[] = [
+  "@fastify/multipart",
   "@fastify/static",
   "@fastify/view",
   "@nestjs/microservices*",

@@ -7,6 +7,7 @@ const ConfigEnvironment = {
   // validation: the platform runs perfectly well without callbacks, and a
   // submission that asks for one is refused at the boundary instead.
   callbackSecret: "PLATFORM_CALLBACK_SECRET",
+  callbackUrl: "PLATFORM_CALLBACK_URL",
   configPath: "PLATFORM_CONFIG",
   engineBackend: "ENGINE_BACKEND",
   engineUrl: "ENGINE_URL",

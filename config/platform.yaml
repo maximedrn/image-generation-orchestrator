@@ -11,13 +11,12 @@ server:
 security:
   auth: "bearer"
 callbacks:
+  # Register each exact destination before it can receive a signed callback.
+  allowedUrls: []
   # Off: a signed body over plain HTTP is still readable by anything on the
   # path, and a generation result says what its user asked for.
   allowInsecure: false
-  # Off. The platform makes the callback request itself, so a caller who names
-  # the address chooses what it reaches -- which is why an internal one is
-  # refused. Turn this on only where every caller is one you control, such as a
-  # local or CI stack where the receiver has no public name.
+  # Enable only for registered receivers on a trusted private network.
   allowPrivateHosts: false
   # Named key, so PLATFORM_CALLBACK_SECRET can be rotated by teaching the
   # receiver the next one and cutting over, rather than stopping both sides at
@@ -89,7 +88,7 @@ engines:
     provider: "stable-diffusion-cpp"
     backend: "cpu"
     url: "http://engine:8080"
-    models: ["default"]
+    models: [ "default" ]
     maxConcurrent: 1
     requestTimeoutSeconds: 30
     circuitBreaker:

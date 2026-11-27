@@ -100,7 +100,11 @@ const closeApiApps = async (opened: ApiApp[]): Promise<void> => {
 const warmCatalog = (
   app: NestFastifyApplication,
 ): Promise<LightMyRequestResponse> =>
-  app.inject({ method: TestHttpMethod.get, url: TestRoute.healthReady });
+  app.inject({
+    headers: AuthHeader,
+    method: TestHttpMethod.get,
+    url: TestRoute.healthReady,
+  });
 
 /**
  * Uploads one header-only PNG through the real upload route.

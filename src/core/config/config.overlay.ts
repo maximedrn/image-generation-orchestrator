@@ -167,6 +167,7 @@ const readConfigOverlay = (
   Config.all([
     apiKeyConfig(decoded),
     callbackSecretConfig,
+    Config.option(Config.nonEmptyString(ConfigEnvironment.callbackUrl)),
     backendConfig,
     Config.option(Config.string(ConfigEnvironment.engineUrl)),
     Config.string(ConfigEnvironment.modelDirectory).pipe(
@@ -179,6 +180,7 @@ const readConfigOverlay = (
       ([
         apiKey,
         callbackSecret,
+        callbackUrl,
         engineBackend,
         engineUrl,
         modelDirectory,
@@ -187,6 +189,7 @@ const readConfigOverlay = (
       ]): ConfigOverlay => ({
         apiKey,
         callbackSecret,
+        callbackUrl: Option.getOrUndefined(callbackUrl),
         ...Option.match(engineBackend, {
           onNone: (): Record<string, never> => ({}),
           onSome: (
