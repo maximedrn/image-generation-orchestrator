@@ -23,6 +23,7 @@ interface EngineLora {
 
 /** Provider-neutral engine capability contract used by readiness and routing. */
 interface EngineCapabilities {
+  readonly controlNetModels: readonly string[];
   readonly features: readonly EngineFeatureValue[];
   readonly loras: readonly EngineLora[];
   readonly outputFormats: readonly OutputFormatValue[];

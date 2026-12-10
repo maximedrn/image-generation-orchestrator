@@ -41,7 +41,7 @@ import type {
 } from "@app/modules/jobs/job.types";
 import { referencedImageIds } from "@app/modules/jobs/job.utils";
 import { validateImages } from "@app/modules/jobs/job-image.helpers";
-import { validateSelections } from "@app/modules/jobs/job-selection.helpers";
+import { validateCatalogSelections } from "@app/modules/jobs/job-selection.helpers";
 import { ModelService } from "@app/modules/models/model.service";
 import type { ModelView } from "@app/modules/models/model.types";
 import { Duration, Effect, Option, Predicate } from "effect";
@@ -276,7 +276,7 @@ const validateIdempotencyKey = (
  *
  * @param {JobServiceDependencies} dependencies - Resolved service dependencies.
  * @param {JobCreateRequest} request - Request decoded by the transport boundary.
- * @returns {Effect.Effect<void, JobServiceError>} Validation effect.
+ * @return {Effect.Effect<void, JobServiceError>} Validation effect.
  */
 const validateJobRequest = (
   dependencies: JobServiceDependencies,
@@ -287,20 +287,11 @@ const validateJobRequest = (
     Effect.zipRight(dependencies.models.list()),
     Effect.flatMap(
       (models: readonly ModelView[]): Effect.Effect<void, JobServiceError> =>
-        Option.match(
-          Option.fromNullable(
-            models.find(
-              (model: ModelView): boolean => model.id === request.model,
-            ),
-          ),
-          {
-            onNone: (): Effect.Effect<void, JobServiceError> => Effect.void,
-            onSome: (model: ModelView): Effect.Effect<void, JobServiceError> =>
-              validateSelections(request, model),
-          },
-        ),
+        validateCatalogSelections(request, models),
     ),
-    Effect.zipRight(validateImages(dependencies.inputs, request)),
+    Effect.zipRight(
+      validateImages(dependencies.inputs, request, dependencies.config.limits),
+    ),
     Effect.asVoid,
   );
 

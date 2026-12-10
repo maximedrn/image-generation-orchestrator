@@ -53,6 +53,8 @@ limits:
   maxImageBytes: 16777216
   maxInputBytes: 65536
   maxInputPixels: 4194304
+  # Three full-size guides fit while each upload retains its own ceiling.
+  maxControlNetPixels: 12582912
   maxJobCost: 134217728
   maxLoras: 8
   maxPixels: 4194304

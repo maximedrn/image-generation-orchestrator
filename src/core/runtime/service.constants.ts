@@ -12,6 +12,7 @@ const ServiceTag = {
   engineCatalog: "platform/infrastructure/EngineCatalog",
   engineGateway: "platform/infrastructure/EngineGateway",
   enginePool: "platform/infrastructure/EnginePool",
+  imageGuideService: "platform/modules/ImageGuideService",
   imageService: "platform/modules/ImageService",
   inputRepository: "platform/infrastructure/InputRepository",
   inputStorage: "platform/infrastructure/InputStorage",

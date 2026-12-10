@@ -1,0 +1,734 @@
+From 3b4366c48037f0b966095906519c44b864e266e4 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Maxime=20Dr=C3=A9an?=
+ <91475935+maximedrn@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 18:46:00 +0100
+Subject: [PATCH 1/4] feat(inpaint): stack named ControlNets and guide with
+ Tile
+
+Register named ControlNets and apply request guides in order to masked SD 1.x generation. Allow an optional Tile guide built from the source image.
+---
+ docs/dgl-builtins.md                   |   2 +-
+ examples/common/common.cpp             | 100 ++++++++++++++++++++++++-
+ examples/common/common.h               |   8 +-
+ examples/server/main.cpp               |   5 ++
+ examples/server/model_catalog.cpp      |  14 ++--
+ examples/server/routes_sdcpp.cpp       |  66 +++++++++++++++-
+ examples/server/runtime.cpp            |  12 +++
+ examples/server/runtime.h              |   3 +
+ src/api/generation_image.cpp           |  75 ++++++++++++++++++-
+ src/api/options.cpp                    |   5 ++
+ src/api/templates/image_inpaint.dgl    |   4 +-
+ src/api/templates/image_predictors.dgl |   4 +-
+ src/config.h                           |   8 ++
+ src/dgl/bindings/predictor.cpp         |   5 +-
+ src/dgl/bindings/registration.cpp      |   2 +-
+ src/dgl/models/control.h               |   1 +
+ src/dgl/ops/control.cpp                |  22 +++++-
+ 17 files changed, 314 insertions(+), 22 deletions(-)
+
+diff --git a/docs/dgl-builtins.md b/docs/dgl-builtins.md
+index 25b80ed80f71aaf3c2c053c481b3f9b60a58ab84..eed033e1eeb02a447684ca55b61108e21d207917 100644
+--- a/docs/dgl-builtins.md
++++ b/docs/dgl-builtins.md
+@@ -19,7 +19,7 @@ Optional parameters are marked with `?`. Default values follow `=`. See [DGL syn
+ | `audio_vae_encode` | `vae: audio_vae`, `samples: tensor`, `sample_rate: int` | `tensor` |
+ | `cache` | `mode?: string = "disabled"`, `reuse_threshold?: number`, `start_percent?: number`, `end_percent?: number`, `error_decay_rate?: number`, `use_relative_threshold?: bool`, `reset_error_on_compute?: bool`, `residual_diff_threshold?: number`, `max_warmup_steps?: int`, `max_cached_steps?: int`, `max_continuous_cached_steps?: int`, `taylorseer_n_derivatives?: int`, `taylorseer_skip_interval?: int`, `scm_mask?: string`, `spectrum_w?: number`, `spectrum_m?: int`, `spectrum_lam?: number`, `spectrum_window_size?: int`, `spectrum_flex_window?: number`, `spectrum_warmup_steps?: int`, `spectrum_stop_percent?: number` | `dict`<br>`end_percent: number`<br>`error_decay_rate: number`<br>`max_cached_steps: int`<br>`max_continuous_cached_steps: int`<br>`max_warmup_steps: int`<br>`mode: string`<br>`reset_error_on_compute: bool`<br>`residual_diff_threshold: number`<br>`reuse_threshold: number`<br>`scm_mask: string`<br>`spectrum_flex_window: number`<br>`spectrum_lam: number`<br>`spectrum_m: int`<br>`spectrum_stop_percent: number`<br>`spectrum_w: number`<br>`spectrum_warmup_steps: int`<br>`spectrum_window_size: int`<br>`start_percent: number`<br>`taylorseer_n_derivatives: int`<br>`taylorseer_skip_interval: int`<br>`use_relative_threshold: bool` |
+ | `cfg` | `positive: predictor`, `negative: predictor`, `scale: number`, `image_only?: predictor`, `image_scale?: number = 1`, `schedule?: list<number>` | `predictor` |
+-| `controlnet::apply` | `condition: dict`, `model: control_net`, `hint: tensor`, `strength?: number = 1`, `start_sigma?: number`, `end_sigma?: number`, `type?: string = "none"` | same type as `condition`<br>`controls: control_bindings` |
++| `controlnet::apply` | `condition: dict`, `model: control_net`, `hint: tensor`, `strength?: number = 1`, `start_sigma?: number`, `end_sigma?: number`, `prompt_priority?: bool = false`, `type?: string = "none"` | same type as `condition`<br>`controls: control_bindings` |
+ | `controlnet::load` (resource) | `path: string`, `family?: string = "auto"`, `wtype?: string = "auto"`, `conv_scale?: number = 0`, `linear_scale?: number = 0`, `attn_scale?: number = 0`, `backend?: string = ""`, `params_backend?: string = ""`, `split_mode?: string = ""`, `model_args?: string = ""`, `tensor_type_rules?: string = ""`, `attn_type?: string = "auto"`, `flash_attn_mode?: string = "auto"`, `conv_direct_mode?: string = "auto"`, `sage_attn?: bool = false`, `linear_type?: string = "auto"` | `control_net` |
+ | `denoiser_scalings` | `predict: predictor`, `sigma: number` | `dict`<br>`input_scale: number`<br>`output_scale: number`<br>`skip_scale: number` |
+ | `detections::box_masks` | `image: tensor`, `detections: dict` | `list<tensor>` |
+diff --git a/examples/common/common.cpp b/examples/common/common.cpp
+index 08cce4826c45f56fd54a39d1813cb9a9a2eb855a..adc50413df3d1126a2453933b5e7d110ebca25c6 100644
+--- a/examples/common/common.cpp
++++ b/examples/common/common.cpp
+@@ -9,6 +9,7 @@
+ #include <fstream>
+ #include <iomanip>
+ #include <iostream>
++#include <limits>
+ #include <regex>
+ #include <sstream>
+ #include <stdexcept>
+@@ -659,6 +660,34 @@ ArgOptions SDContextParams::get_options() {
+     };
+ 
+     options.manual_options = {
++        {"",
++         "--control-net-model",
++         "register a named ControlNet for inpainting (id=path, repeatable)",
++         [this](int argc, const char** argv, int index) {
++             if (++index >= argc) {
++                 LOG_ERROR("--control-net-model requires id=path");
++                 return -1;
++             }
++             const auto assignment = argv_to_utf8(index, argv);
++             const auto separator  = assignment.find('=');
++             if (separator == std::string::npos || separator == 0 || separator + 1 == assignment.size()) {
++                 LOG_ERROR("--control-net-model requires a nonempty id and path");
++                 return -1;
++             }
++             const auto id = assignment.substr(0, separator);
++             if (id.size() > 128 || !std::all_of(id.begin(), id.end(), [](unsigned char c) {
++                     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++                            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
++                 })) {
++                 LOG_ERROR("--control-net-model ID must use up to 128 ASCII letters, digits, or - _ .");
++                 return -1;
++             }
++             if (!control_net_models.emplace(id, assignment.substr(separator + 1)).second) {
++                 LOG_ERROR("duplicate --control-net-model ID: %s", id.c_str());
++                 return -1;
++             }
++             return 1;
++         }},
+         {"",
+          "--linear-scale",
+          "linear input scale override (float, default: 0 = model default, 1 = no scaling)",
+@@ -902,6 +931,14 @@ bool SDContextParams::validate(SDMode mode) {
+         }
+     }
+ 
++    for (const auto& [id, path] : control_net_models) {
++        std::error_code error;
++        if (!fs::is_regular_file(fs::u8path(path), error)) {
++            LOG_ERROR("missing ControlNet model file for ID: %s", id.c_str());
++            return false;
++        }
++    }
++
+     if (!to_context_opt()) {
+         LOG_ERROR("%s", sd_get_last_error());
+         return false;
+@@ -1061,6 +1098,8 @@ SDOptPtr SDContextParams::to_context_opt() {
+     opt.set_string("audio_encoder_path", audio_encoder_path);
+     opt.set_string("taesd_path", taesd_path);
+     opt.set_string("control_net_path", control_net_path);
++    if (!control_net_models.empty())
++        opt.set_string("control_net_models", json(control_net_models).dump());
+     if (!ip_adapter_path.empty())
+         opt.set_string("ip_adapter_path", ip_adapter_path);
+     if (!motion_module_path.empty())
+@@ -2143,7 +2182,8 @@ static void load_json_input(const json& object, const char* key, Field& out) {
+ /** Populates generation params from a JSON payload (server APIs); returns false on any malformed field. */
+ bool SDGenerationParams::from_json_str(
+     const std::string& json_str,
+-    const std::function<std::string(const std::string&)>& lora_path_resolver) try {
++    const std::function<std::string(const std::string&)>& lora_path_resolver,
++    const std::map<std::string, std::string>* control_net_models) try {
+     json j;
+     try {
+         j = json::parse(json_str);
+@@ -2162,6 +2202,31 @@ bool SDGenerationParams::from_json_str(
+         throw std::invalid_argument("reference overrides require a DGL script");
+     auto load_if_exists = [&](const char* key, auto& out) { load_json_input(j, key, out); };
+ 
++    const auto controls = j.find("controls");
++    if (controls != j.end()) {
++        if (!control_net_models || j.contains("control_image") || j.contains("control_strength") ||
++            !controls->is_array() || controls->empty() ||
++            controls->size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
++            return false;
++        }
++        for (const auto& control : *controls) {
++            if (!control.is_object() || !control.contains("model") || !control.at("model").is_string() ||
++                !control.contains("image") || !control.at("image").is_string() ||
++                !control.contains("strength") || !control.at("strength").is_number() ||
++                (control.contains("prompt_priority") && !control.at("prompt_priority").is_boolean())) {
++                return false;
++            }
++            const auto& id    = control.at("model").get_ref<const std::string&>();
++            const auto weight = control.at("strength").get<double>();
++            const auto model  = control_net_models->find(id);
++            std::error_code error;
++            if (model == control_net_models->end() || !fs::is_regular_file(fs::u8path(model->second), error) ||
++                !std::isfinite(weight) || weight < 0 || weight > 2) {
++                return false;
++            }
++        }
++    }
++
+     load_if_exists("prompt", prompt);
+     load_if_exists("negative_prompt", negative_prompt);
+     load_if_exists("ad_model", ad_model_path);
+@@ -2274,6 +2339,24 @@ bool SDGenerationParams::from_json_str(
+         !load_image("ip_adapter_image", 3, ip_adapter_image)) {
+         return false;
+     }
++    if (controls != j.end()) {
++        if (!init_image.get().data || !mask_image.get().data || hires_enabled.value_or(false))
++            return false;
++        control_images.clear();
++        control_strengths.clear();
++        control_prompt_priorities.clear();
++        control_model_ids.clear();
++        for (const auto& control : *controls) {
++            SDImageOwner image;
++            if (!decode_base64_image(control.at("image").get_ref<const std::string&>(), 0, 0, 0, image) ||
++                image.get().width != init_image.get().width || image.get().height != init_image.get().height)
++                return false;
++            control_images.push_back(std::move(image));
++            control_strengths.push_back(control.at("strength").get<float>());
++            control_prompt_priorities.push_back(control.value("prompt_priority", false) ? 1 : 0);
++            control_model_ids.push_back(control.at("model").get<std::string>());
++        }
++    }
+     const bool has_control_video = j.contains("control_video") && !j.at("control_video").is_null();
+     if (!parse_image_array_json_field(j, "ref_images", 0, ref_images) ||
+         (!has_control_video && !parse_image_array_json_field(j, "control_frames", 3, control_frames)) ||
+@@ -2680,8 +2763,19 @@ SDOptPtr SDGenerationParams::to_image_opt() {
+     opt.set_int("seed", seed);
+     opt.set_int("batch_count", batch_count);
+     opt.set_int("qwen_image_layers", qwen_image_layers);
+-    opt.set_image("control_image", control_image.get());
+-    opt.set_float("control_strength", control_strength);
++    if (control_images.empty()) {
++        opt.set_image("control_image", control_image.get());
++        opt.set_float("control_strength", control_strength);
++    } else {
++        std::vector<SDImage> control_image_views;
++        control_image_views.reserve(control_images.size());
++        for (const auto& image : control_images)
++            control_image_views.push_back(image.get());
++        opt.set_images("control_images", control_image_views.data(), control_image_views.size());
++        opt.set_floats("control_strengths", control_strengths.data(), control_strengths.size());
++        opt.set_ints("control_prompt_priorities", control_prompt_priorities.data(), control_prompt_priorities.size());
++        opt.set_string("control_model_ids", json(control_model_ids).dump());
++    }
+     opt.set_string("control_type", control_type);
+     opt.set_image("ip_adapter_image", ip_adapter_image.get());
+     opt.set_float("ip_adapter_strength", ip_adapter_strength);
+diff --git a/examples/common/common.h b/examples/common/common.h
+index 4052e5d405465373e4d412ff40bba2025eea8058..8ba42fb698803bfedcb1d3f44db7f77c41baca3e 100644
+--- a/examples/common/common.h
++++ b/examples/common/common.h
+@@ -145,6 +145,7 @@ struct SDContextParams {
+     std::string taesd_path;
+     std::string esrgan_path;
+     std::string control_net_path;
++    std::map<std::string, std::string> control_net_models;
+     std::string ip_adapter_path;
+     std::string motion_module_path;
+     std::string embedding_dir;
+@@ -301,6 +302,10 @@ struct SDGenerationParams {
+     std::vector<SDAudioOwner> ref_audios;
+     SDImageOwner mask_image;
+     SDImageOwner control_image;
++    std::vector<SDImageOwner> control_images;
++    std::vector<float> control_strengths;
++    std::vector<int32_t> control_prompt_priorities;
++    std::vector<std::string> control_model_ids;
+     SDImageOwner ip_adapter_image;
+     std::vector<SDImageOwner> control_frames;
+ 
+@@ -318,7 +323,8 @@ struct SDGenerationParams {
+     SDGenerationParams& operator=(SDGenerationParams&& other) noexcept = default;
+     ArgOptions get_options();
+     bool from_json_str(const std::string& json_str,
+-                       const std::function<std::string(const std::string&)>& lora_path_resolver = {});
++                       const std::function<std::string(const std::string&)>& lora_path_resolver = {},
++                       const std::map<std::string, std::string>* control_net_models = nullptr);
+     bool parse_prompt_images_json(const std::string& json_str);
+     bool decode_control_video(sd_ctx_t* ctx, const sd_ctx_opt_t* model_options = nullptr);
+     bool initialize_cache_params();
+diff --git a/examples/server/main.cpp b/examples/server/main.cpp
+index 49da759486e1b6f06468ea2903c1df10b4aef45c..50facc3b95c171599b33c719d08b0150876406e3 100644
+--- a/examples/server/main.cpp
++++ b/examples/server/main.cpp
+@@ -267,6 +267,11 @@ static void parse_args(int argc,
+         print_usage(argv[0], options_vec);
+         exit(1);
+     }
++    if (svr_params.inpaint_tile_strength > 0.f &&
++        ctx_params.control_net_models.count(k_inpaint_tile_control_id) == 0) {
++        LOG_ERROR("--inpaint-tile-strength requires --control-net-model tile=PATH");
++        exit(1);
++    }
+ }
+ 
+ void sd_log_cb(enum sd_log_level_t level, const char* log, void* data) {
+diff --git a/examples/server/model_catalog.cpp b/examples/server/model_catalog.cpp
+index 3697502208cf0f26a0060dac544ec7730f5f21b7..831273d76911bbc3c7afc553825eb2d782027f31 100644
+--- a/examples/server/model_catalog.cpp
++++ b/examples/server/model_catalog.cpp
+@@ -144,10 +144,9 @@ static void add_startup_index_shards(ServerFileAccess& policy, const fs::path& i
+ }
+ 
+ void add_startup_model_sources(ServerFileAccess& policy, const SDContextParams& config) {
+-    for (const auto& slot : k_model_slots) {
+-        const auto& source = config.*slot.field;
+-        if (source.empty() || slot.field == &SDContextParams::tokenizer)
+-            continue;
++    auto add_model = [&](const std::string& source) {
++        if (source.empty())
++            return;
+         const auto path     = fs::absolute(fs::u8path(source));
+         const auto resolved = fs::weakly_canonical(path);
+         policy.configured_files.insert(model_path_key(resolved));
+@@ -155,7 +154,12 @@ void add_startup_model_sources(ServerFileAccess& policy, const SDContextParams&
+             policy.model_bundles.push_back(resolved);
+         else if (path.extension() == ".json")
+             add_startup_index_shards(policy, path);
+-    }
++    };
++    for (const auto& slot : k_model_slots)
++        if (slot.field != &SDContextParams::tokenizer)
++            add_model(config.*slot.field);
++    for (const auto& model : config.control_net_models)
++        add_model(model.second);
+ 
+     auto add_tokenizer = [&](const std::string& path) {
+         if (!path.empty())
+diff --git a/examples/server/routes_sdcpp.cpp b/examples/server/routes_sdcpp.cpp
+index 54a039bf4610262a13c69268f51a467348d11e3a..69149e88a7e2fe1c39946f91b9dcc64a8be16da5 100644
+--- a/examples/server/routes_sdcpp.cpp
++++ b/examples/server/routes_sdcpp.cpp
+@@ -13,6 +13,15 @@
+ 
+ namespace fs = std::filesystem;
+ 
++static bool supports_named_controlnets(const json& recipe) {
++    if (recipe.is_null())
++        return false;
++    const auto& features = recipe.at("effective_features");
++    return features.at("controlnet").get<bool>() &&
++           features.at("img2img").get<bool>() &&
++           features.at("mask_image").get<bool>();
++}
++
+ static bool parse_cache_mode(const std::string& value, std::string& mode) {
+     const std::string canonical = value == "cache-dit" ? "cache_dit" : value;
+     SDOptPtr opt(sd_img_gen_opt_create());
+@@ -296,6 +305,14 @@ static json make_capabilities_json(ServerRuntime& runtime) {
+     }
+ 
+     const json generation_features = model_generation_features(runtime);
++    json control_net_models        = json::array();
++    if (supports_img && supports_named_controlnets(runtime.models->current_recipe)) {
++        for (const auto& [id, path] : runtime.ctx_params->control_net_models) {
++            std::error_code error;
++            if (fs::is_regular_file(fs::u8path(path), error))
++                control_net_models.push_back(id);
++        }
++    }
+     auto recipe_features           = [&](json features, bool video) {
+         features["init_image"] = generation_features.at(video ? "init_image" : "img2img");
+         for (const char* key : {"mask_image", "ref_images", "end_image", "control_frames", "ref_videos", "ref_audios", "ref_video_audios", "lora", "vae_tiling", "cache", "preview"}) {
+@@ -307,6 +324,7 @@ static json make_capabilities_json(ServerRuntime& runtime) {
+         if (!video) {
+             features["mask_image"]       = generation_features.at("mask_image").get<bool>() && generation_features.at("img2img").get<bool>();
+             features["control_image"]    = generation_features.at("controlnet").get<bool>() || generation_features.at("control_image").get<bool>();
++            features["control_images"]   = !control_net_models.empty();
+             features["ip_adapter_image"] = generation_features.at("ip_adapter");
+         }
+         return features;
+@@ -382,25 +400,65 @@ static json make_capabilities_json(ServerRuntime& runtime) {
+     result["output_formats_by_mode"] = output_formats_by_mode;
+     result["features"]               = top_level_features;
+     result["features_by_mode"]       = features_by_mode;
++    result["control_net_models"]     = control_net_models;
++    if (std::find(control_net_models.begin(), control_net_models.end(),
++                  k_inpaint_tile_control_id) != control_net_models.end()) {
++        result["inpaint_tile_strength"] = runtime.svr_params->inpaint_tile_strength;
++    }
+     result["loras"]                  = available_loras;
+     result["upscalers"]              = available_upscalers;
+     result["preview_modes"]          = make_preview_modes_json();
+     return result;
+ }
+ 
++static bool add_inpaint_tile(const json& body,
++                            const ServerRuntime& runtime,
++                            const json& recipe,
++                            SDGenerationParams& params) {
++    const float strength = runtime.svr_params->inpaint_tile_strength;
++    const auto& ids      = params.control_model_ids;
++    if (strength == 0.f || !params.init_image.get().data ||
++        !params.mask_image.get().data || params.hires_enabled.value_or(false) ||
++        params.control_image.get().data || body.contains("control_strength") ||
++        runtime.ctx_params->control_net_models.count(k_inpaint_tile_control_id) == 0 ||
++        !supports_named_controlnets(recipe) ||
++        std::find(ids.begin(), ids.end(), k_inpaint_tile_control_id) != ids.end()) {
++        return true;
++    }
++
++    SDImageOwner guide = params.init_image;
++    if (!guide.get().data)
++        return false;
++    params.control_images.push_back(std::move(guide));
++    params.control_strengths.push_back(strength);
++    params.control_prompt_priorities.push_back(0);
++    params.control_model_ids.push_back(k_inpaint_tile_control_id);
++    return true;
++}
++
+ static bool parse_img_gen_request(const json& body,
+                                   ServerRuntime& runtime,
++                                  const json& recipe,
+                                   ImgGenJobRequest& request,
+                                   std::string& error_message) {
+     request.gen_params = *runtime.default_gen_params;
+ 
++    if (body.contains("controls") && !supports_named_controlnets(recipe)) {
++        error_message = "the requested model does not support named ControlNets for inpainting";
++        return false;
++    }
++
+     refresh_lora_cache(runtime);
+     if (!request.gen_params.from_json_str(body.dump(), [&](const std::string& path) {
+             return get_lora_full_path(runtime, path);
+-        })) {
++        }, &runtime.ctx_params->control_net_models)) {
+         error_message = "invalid generation parameters";
+         return false;
+     }
++    if (!add_inpaint_tile(body, runtime, recipe, request.gen_params)) {
++        error_message = "could not allocate the source image for ControlNet Tile";
++        return false;
++    }
+ 
+     std::string output_format = body.value("output_format", "png");
+     int output_compression    = body.value("output_compression", 100);
+@@ -470,8 +528,10 @@ bool parse_native_job_request(const json& body, ServerRuntime& runtime, AsyncGen
+             return false;
+         }
+     }
+-    if (job.kind != AsyncJobKind::VidGen)
+-        return parse_img_gen_request(body, runtime, job.img_gen, error_message);
++    if (job.kind != AsyncJobKind::VidGen) {
++        const json& recipe = job.model ? job.model->recipe : runtime.models->current_recipe;
++        return parse_img_gen_request(body, runtime, recipe, job.img_gen, error_message);
++    }
+     if (!parse_vid_gen_request(body, runtime, job.vid_gen, error_message))
+         return false;
+     // A selected model is only active once the job starts, so its frame count is not known yet.
+diff --git a/examples/server/runtime.cpp b/examples/server/runtime.cpp
+index 23578dc073f8e31240169d3017a7781ce1fc6671..28a3bbaf454e9f23a5cda74d26a7bdd148df4e66 100644
+--- a/examples/server/runtime.cpp
++++ b/examples/server/runtime.cpp
+@@ -284,6 +284,12 @@ ArgOptions SDSvrParams::get_options() {
+          &completed_ttl_seconds},
+     };
+ 
++    options.float_options = {
++        {"", "--inpaint-tile-strength",
++         "guide masked SD 1.x generation from the source with the tile ControlNet [0, 1] (default: 0)",
++         &inpaint_tile_strength},
++    };
++
+     options.bool_options = {
+         {"", "--color", "colors the logging tags according to level", true, &color},
+         {"", "--no-media-view", "disable media file viewing", false, &media_view},
+@@ -342,6 +348,12 @@ bool SDSvrParams::validate() {
+         return false;
+     }
+ 
++    if (!std::isfinite(inpaint_tile_strength) ||
++        inpaint_tile_strength < 0.f || inpaint_tile_strength > 1.f) {
++        LOG_ERROR("--inpaint-tile-strength must be in [0, 1]");
++        return false;
++    }
++
+     if (!serve_html_path.empty() && !fs::exists(fs::u8path(serve_html_path))) {
+         LOG_ERROR("error: serve_html_path file does not exist: %s", serve_html_path.c_str());
+         return false;
+diff --git a/examples/server/runtime.h b/examples/server/runtime.h
+index 10ac2868690f6f82726329d0b79069700cdc1d5b..4bc33ed219439331934bf9d800335759486d4e2f 100644
+--- a/examples/server/runtime.h
++++ b/examples/server/runtime.h
+@@ -22,12 +22,15 @@ struct ServerModels;
+ 
+ bool is_unix_socket_path(const std::string& address);
+ 
++constexpr char k_inpaint_tile_control_id[] = "tile";
++
+ struct SDSvrParams {
+     std::string listen_ip     = "127.0.0.1";
+     int listen_port           = 1234;
+     int max_pending_jobs      = 64;
+     int completed_ttl_seconds = 600;
+     int weight_residency_ttl  = -1;
++    float inpaint_tile_strength = 0.f;
+     std::string serve_html_path;
+     std::string dgl_dir = "dgl";
+     bool media_view = true;
+diff --git a/src/api/generation_image.cpp b/src/api/generation_image.cpp
+index 37298b1d04b7a8da942ba45706b770dec4ff0e76..8692bd27091463cd3232c39713d72386811bcd5b 100644
+--- a/src/api/generation_image.cpp
++++ b/src/api/generation_image.cpp
+@@ -148,7 +148,78 @@ namespace sd::api {
+         request.fields["sample_options"] += inpaint ? ", base = base, denoise_mask = denoise_mask" : ", base = base, denoise_mask = mask_latent";
+     }
+ 
++    static void image_control_list(GenerationTemplate& request) {
++        const auto& image = request.image;
++        const auto& settings = request.context.model.config.context;
++        if (request.definition.version != VERSION_SD1_INPAINT || image.hires.enabled ||
++            !image.init_image.data || !image.mask_image.data)
++            throw dgl::Error(SD_STATUS_UNSUPPORTED, "a control list requires SD 1.x inpainting without hires");
++
++        const auto maps = bound_tensors(request.options, "control_images");
++        const auto ids  = nlohmann::json::parse(text(image.control_model_ids), nullptr, false);
++        const auto registry = nlohmann::json::parse(text(settings.control_net_models), nullptr, false);
++        if (maps.empty() || image.control_image.data || !ids.is_array() || !registry.is_object() ||
++            ids.size() != maps.size() || size_t(image.control_strengths_count) != maps.size() ||
++            (image.control_prompt_priorities_count != 0 && size_t(image.control_prompt_priorities_count) != maps.size()))
++            throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "control models, images, and strengths must match");
++
++        const auto load_options = arguments(loader_options(settings, SDBackendModule::CONTROL_NET, request.definition));
++        std::string positive = "positive";
++        std::string negative = "negative";
++        std::string preparation;
++        std::string conditioning;
++        for (size_t i = 0; i < maps.size(); ++i) {
++            const auto& id = ids[i];
++            if (!id.is_string())
++                throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "invalid ControlNet model ID");
++            const auto registered = registry.find(id.get_ref<const std::string&>());
++            if (registered == registry.end() || !registered->is_string())
++                throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "unregistered ControlNet model ID");
++
++            const auto strength = image.control_strengths[i];
++            const auto prompt_priority = image.control_prompt_priorities_count ? image.control_prompt_priorities[i] : 0;
++            if (sd_tensor_dim(maps[i], 1) != image.init_image.width ||
++                sd_tensor_dim(maps[i], 2) != image.init_image.height ||
++                !std::isfinite(strength) || strength < 0 || strength > 2)
++                throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "invalid control map dimensions or strength");
++            if (prompt_priority != 0 && prompt_priority != 1)
++                throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "control prompt priority must be boolean");
++
++            const auto suffix = std::to_string(i);
++            const auto input = "input_control_" + suffix;
++            const auto path = "control_path_" + suffix;
++            const auto scale = "control_strength_" + suffix;
++            const auto model = "control_model_" + suffix;
++            const auto pixels = "control_pixels_" + suffix;
++            const auto next_positive = "controlled_positive_" + suffix;
++            const auto next_negative = "controlled_negative_" + suffix;
++            bind_tensor(request.program, input, maps[i]);
++            request.values[path] = *registered;
++            request.values[scale] = strength;
++            preparation += "    " + pixels + " = image::to_f32(fit_canvas(" + input +
++                           ", width, height, mode = \"nearest\"), channels = 3)\n";
++            preparation += "    " + model + " = controlnet::load(" + path + load_options + ")\n";
++            const auto args = ", " + model + ", " + pixels + ", strength = " + scale +
++                              (prompt_priority ? ", prompt_priority = true" : "") + ")\n";
++            conditioning += "    " + next_positive + " = controlnet::apply(" + positive + args;
++            conditioning += "    " + next_negative + " = controlnet::apply(" + negative + args;
++            positive = next_positive;
++            negative = next_negative;
++        }
++
++        request.fields["multi_control_preparation"]  = std::move(preparation);
++        request.fields["multi_control_conditioning"] = std::move(conditioning);
++        request.fields["positive_condition"]         = std::move(positive);
++        request.fields["negative_condition"]         = std::move(negative);
++    }
++
+     static void image_control(GenerationTemplate& request) {
++        if (request.image.control_images_count > 0 || request.image.control_model_ids ||
++            request.image.control_strengths_count > 0 || request.image.control_prompt_priorities_count > 0) {
++            image_control_list(request);
++            return;
++        }
++
+         const auto version = request.definition.version;
+         if (!request.image.control_image.data) {
+             if (version == VERSION_FLUX_CONTROLS) {
+@@ -184,7 +255,8 @@ namespace sd::api {
+         const bool inpaint            = sd_version_is_inpaint(version);
+         const bool mask               = bound_tensor(request.options, "mask_image");
+         const bool refs               = request.image.ref_images_count > 0;
+-        const bool control            = request.image.control_image.data;
++        const bool multi_control      = request.image.control_images_count > 0;
++        const bool control            = request.image.control_image.data || multi_control;
+         const bool native_control     = version == VERSION_FLUX_CONTROLS || version == VERSION_FLEX_2;
+         const auto image_scale        = request.image.sample_params.guidance.img_cfg;
+         const bool reference_guidance = refs && supports_reference_image_guidance(version);
+@@ -197,6 +269,7 @@ namespace sd::api {
+         const bool ideogram_uncond = version == VERSION_IDEOGRAM4;
+         request.flags              = {
+             {"has_init", bool(request.image.init_image.data)}, {"has_mask", mask}, {"mask_stage", mask || inpaint}, {"references", refs}, {"unet_edit", sd_version_is_unet_edit(version)}, {"inpaint_model", inpaint}, {"flux_fill", version == VERSION_FLUX_FILL}, {"flex", version == VERSION_FLEX_2}, {"control_image", control}, {"native_control", native_control}, {"controlnet", control && !native_control}, {"z_control", control && sd_version_is_z_image(version)}, {"image_guidance", image_guidance}, {"minit2i", sd_version_is_minit2i(version)}, {"ming", version == VERSION_MING_IMAGE}, {"ideogram_uncond", ideogram_uncond}, {"separate_negative_model", false}, {"sdxl_zero", sd_version_is_sdxl(version) && text(request.image.negative_prompt).empty() && prediction != EDM_V_PRED}, {"layered", version == VERSION_QWEN_IMAGE_LAYERED}, {"ph3", version == VERSION_P_H3_IMAGE}, {"h3_reference_noise", version == VERSION_MINIMAX_H3_IMAGE && refs}, {"custom_sigmas", request.image.sample_params.custom_sigmas_count > 0}};
++        request.flags["multi_control"]    = multi_control;
+         request.fields["predictor_core"]  = request.fields["predictor_options"];
+         const bool ideogram4_6_edit       = version == VERSION_IDEOGRAM4_6 && refs;
+         request.flags["ideogram4_6_edit"] = ideogram4_6_edit;
+diff --git a/src/api/options.cpp b/src/api/options.cpp
+index e732bdc54c4bfce7d9cd9ce7e3cd07bdcee40e66..8cf043fb0ee3b511b8f890d4be3eeb11ec1d157c 100644
+--- a/src/api/options.cpp
++++ b/src/api/options.cpp
+@@ -299,6 +299,7 @@ static void add_context_specs(std::vector<ParamSpec>& specs) {
+     ctx.string("clip_vision_path", &sd::ContextConfig::clip_vision_path);
+     ctx.integer("conditioning_cache_size", &sd::ContextConfig::conditioning_cache_size, 0, INT32_MAX);
+     ctx.string("control_net_path", &sd::ContextConfig::control_net_path);
++    ctx.string("control_net_models", &sd::ContextConfig::control_net_models);
+     ctx.string("max_ram", &sd::ContextConfig::max_ram);
+     ctx.boolean("diffusion_conv_direct", &sd::ContextConfig::diffusion_conv_direct);
+     ctx.boolean("diffusion_flash_attn", &sd::ContextConfig::diffusion_flash_attn);
+@@ -368,6 +369,10 @@ static void add_generation_specs(std::vector<ParamSpec>& specs) {
+ 
+     img.integer("batch_count", &sd::ImageConfig::batch_count, 1, INT32_MAX);
+     img.image("control_image", &sd::ImageConfig::control_image);
++    img.array("control_images", &sd::ImageConfig::control_images, &sd::ImageConfig::control_images_count);
++    img.array("control_strengths", &sd::ImageConfig::control_strengths, &sd::ImageConfig::control_strengths_count);
++    img.array("control_prompt_priorities", &sd::ImageConfig::control_prompt_priorities, &sd::ImageConfig::control_prompt_priorities_count);
++    img.string("control_model_ids", &sd::ImageConfig::control_model_ids);
+     img.number("control_strength", &sd::ImageConfig::control_strength, 0, std::numeric_limits<float>::max());
+     img.choice("control_type", &sd::ImageConfig::control_type, str_to_sd_control_type, SD_CONTROL_TYPE_COUNT);
+     img.image("mask_image", &sd::ImageConfig::mask_image);
+diff --git a/src/api/templates/image_inpaint.dgl b/src/api/templates/image_inpaint.dgl
+index 8f956894837253d77e8c495d2194eada7ddf9967..474cc799ad751c3894a8cabe803f3f69c4743a24 100644
+--- a/src/api/templates/image_inpaint.dgl
++++ b/src/api/templates/image_inpaint.dgl
+@@ -32,7 +32,9 @@ fn main({{inputs}}) {
+     image_unconditional_concat = tensor::zeros_like(edit_latent)
+ {% endif %}
+ {% endif %}
+-{% if flags.control_image %}
++{% if flags.multi_control %}
++{{multi_control_preparation}}
++{% elif flags.control_image %}
+     control_pixels = image::to_f32(fit_canvas(input_control, width, height, mode = "nearest"), channels = 3)
+ {% if flags.native_control %}
+     control_latent = {{from_vae}}(vae, vae_encode(vae, control_pixels, rng = encode_rng{{vae_run_options}}))
+diff --git a/src/api/templates/image_predictors.dgl b/src/api/templates/image_predictors.dgl
+index 2ff3cc8e775d68d00df85e67f54a1754cace8660..9c64ef07e5c98d353c9f806661c033a97e515fda 100644
+--- a/src/api/templates/image_predictors.dgl
++++ b/src/api/templates/image_predictors.dgl
+@@ -1,7 +1,9 @@
+ {% if flags.reference_image_guidance %}
+     unconditional_text = encode_prompt(text, {{negative_prompt_input}}, width = width, height = height{{unconditional_prompt_options}})
+ {% endif %}
+-{% if flags.controlnet %}
++{% if flags.multi_control %}
++{{multi_control_conditioning}}
++{% elif flags.controlnet %}
+     controlled_positive = controlnet::apply(positive, control_model, {{control_hint}}, strength = control_strength, type = {{control_type}})
+     controlled_negative = controlnet::apply(negative, control_model, {{control_hint}}, strength = control_strength, type = {{control_type}})
+ {% if flags.reference_image_guidance %}
+diff --git a/src/config.h b/src/config.h
+index eb1c30408db84fae04d4526df39a760bd4f56bd1..b0315d3a2c7d5e227316d2da42998846822fb2cc 100644
+--- a/src/config.h
++++ b/src/config.h
+@@ -86,6 +86,7 @@ namespace sd {
+         const char* audio_encoder_path{};
+         const char* taesd_path{};
+         const char* control_net_path{};
++        const char* control_net_models{};
+         const sd_embedding_t* embeddings{};
+         uint32_t embedding_count{};
+         const char* tensor_type_rules{};
+@@ -161,6 +162,13 @@ namespace sd {
+         int batch_count{};
+         sd::Image control_image{};
+         float control_strength{};
++        sd::Image* control_images{};
++        int control_images_count{};
++        const float* control_strengths{};
++        int control_strengths_count{};
++        const int32_t* control_prompt_priorities{};
++        int control_prompt_priorities_count{};
++        const char* control_model_ids{};
+         sd::TilingConfig vae_tiling_params{};
+         sd::CacheConfig cache{};
+         HiresConfig hires{};
+diff --git a/src/dgl/bindings/predictor.cpp b/src/dgl/bindings/predictor.cpp
+index 49cf20e2f74c94203f3becb31a2bf915718b85ff..3095b5bf4fe28aabb0e11f99666ee451e3d68819 100644
+--- a/src/dgl/bindings/predictor.cpp
++++ b/src/dgl/bindings/predictor.cpp
+@@ -88,8 +88,11 @@ namespace sd::dgl {
+         auto hint               = std::shared_ptr<const sd::Tensor<float>>(object<sd_tensor_t>(args, "hint"), &float_tensor(args, "hint"));
+         const auto type         = str_to_sd_control_type(get_string(args, "type").c_str());
+         const auto [start, end] = sigma_window(args);
++        const auto prompt_priority = get_bool(args, "prompt_priority");
++        if (prompt_priority && model->version() != VERSION_SD1_INPAINT)
++            throw std::runtime_error("ControlNet prompt priority requires SD 1.x inpainting");
+         model->validate_hint(*hint, type);
+-        controls->entries.push_back({std::move(model), std::move(hint), type, float(get_number(args, "strength")), start, end});
++        controls->entries.push_back({std::move(model), std::move(hint), type, float(get_number(args, "strength")), start, end, prompt_priority});
+         fields.insert_or_assign("controls", Value::object(std::move(controls)));
+         return Value::dict(std::move(fields));
+     }
+diff --git a/src/dgl/bindings/registration.cpp b/src/dgl/bindings/registration.cpp
+index 95890e540ffda4f242d6d20dda4a9de97b1c8659..9948ab656170ad4eb62887f493cafe27ea0127d4 100644
+--- a/src/dgl/bindings/registration.cpp
++++ b/src/dgl/bindings/registration.cpp
+@@ -588,7 +588,7 @@ namespace sd::dgl {
+         controlled_condition.same_type_as = "condition";
+         registry["controlnet::apply"]     = make_operation(
+             {required("condition", Kind::Dict), required("model", Kind::ControlNet), required("hint", Kind::Tensor),
+-             number("strength", 0, 100, 1), start_sigma, end_sigma,
++             number("strength", 0, 100, 1), start_sigma, end_sigma, optional("prompt_priority", Kind::Boolean, false),
+              optional("type", Kind::String, "none")},
+             std::move(controlled_condition), apply_controlnet);
+         OutputSignature adapted_condition{{Kind::Dict}, {{"ip_adapters", {Kind::IPAdapterBindings}}}};
+diff --git a/src/dgl/models/control.h b/src/dgl/models/control.h
+index e6d1a9e850bc1fb5a5e22620a0edd22a3741d7e5..125b5badc8477ef9856216fa10f43ac2f2c90c23 100644
+--- a/src/dgl/models/control.h
++++ b/src/dgl/models/control.h
+@@ -22,6 +22,7 @@ namespace sd::dgl::models {
+         float strength;
+         float start_sigma;
+         float end_sigma;
++        bool prompt_priority = false;
+     };
+ 
+     struct ControlBindings {
+diff --git a/src/dgl/ops/control.cpp b/src/dgl/ops/control.cpp
+index a6742448105d49c8e6116eed721c50c455ebf24e..4899ca97286ae545a2522765a3c78bc747eda9f2 100644
+--- a/src/dgl/ops/control.cpp
++++ b/src/dgl/ops/control.cpp
+@@ -1,13 +1,25 @@
+ #include "dgl/ops/control.h"
+ 
++#include <cmath>
++
+ #include "dgl/models/fwd.h"
+ 
+ namespace sd::dgl::ops {
++    static constexpr size_t sd1_control_residual_count = 13;
++    static constexpr double prompt_priority_decay = 0.825;
++
++    static float residual_strength(const models::ControlBinding& binding, size_t index) {
++        if (!binding.prompt_priority)
++            return binding.strength;
++        // A1111 soft injection weights the 12 input blocks and then the middle block.
++        return float(binding.strength * std::pow(prompt_priority_decay, double(sd1_control_residual_count - 1 - index)));
++    }
++
+     models::UNetControls compute_unet_controls(const std::vector<const models::ControlBinding*>& bindings,
+                                                const Tensor<float>& input,
+                                                const Tensor<float>& timesteps,
+                                                const SDCondition& condition) {
+-        if (bindings.size() == 1) {
++        if (bindings.size() == 1 && !bindings.front()->prompt_priority) {
+             const auto& binding = *bindings.front();
+             return {binding.model->compute_sample_controls(binding, input, timesteps, condition), binding.strength};
+         }
+@@ -15,10 +27,12 @@ namespace sd::dgl::ops {
+         models::UNetControls controls;
+         for (const auto* binding : bindings) {
+             auto residuals = binding->model->compute_sample_controls(*binding, input, timesteps, condition);
++            if (binding->prompt_priority && residuals.size() != sd1_control_residual_count)
++                throw std::runtime_error("ControlNet prompt priority requires 13 SD 1.x residuals");
+             if (controls.residuals.empty()) {
+                 controls.residuals = std::move(residuals);
+-                for (auto& residual : controls.residuals)
+-                    residual *= binding->strength;
++                for (size_t i = 0; i < controls.residuals.size(); ++i)
++                    controls.residuals[i] *= residual_strength(*binding, i);
+                 continue;
+             }
+             if (controls.residuals.size() != residuals.size())
+@@ -26,7 +40,7 @@ namespace sd::dgl::ops {
+             for (size_t i = 0; i < controls.residuals.size(); ++i) {
+                 if (controls.residuals[i].shape() != residuals[i].shape())
+                     throw std::runtime_error("ControlNet residual shapes differ");
+-                controls.residuals[i] += residuals[i] * binding->strength;
++                controls.residuals[i] += residuals[i] * residual_strength(*binding, i);
+             }
+         }
+         return controls;
+
+base-commit: 1f843098c1f25f432846aa7e4fc11011b53ff51c

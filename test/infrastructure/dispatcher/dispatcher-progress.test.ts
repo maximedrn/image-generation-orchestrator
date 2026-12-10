@@ -45,7 +45,7 @@ afterEach((): void => {
 });
 
 describe("sampling progress persistence", (): void => {
-  test("stores progress reported while the job is still generating", async (): Promise<void> => {
+  test("stores the sampling total and completes it once the results are saved", async (): Promise<void> => {
     const harness: WorkerHarness = openHarness({
       script: {
         responses: [
@@ -62,9 +62,7 @@ describe("sampling progress persistence", (): void => {
       harness.repository.listResults(job.id),
     );
     const settled: Job = await readJob(harness, job.id);
-    // The counters survive the terminal transition, so a finished job still
-    // shows how far it got.
-    expect(settled.progressStep).toBe(7);
+    expect(settled.progressStep).toBe(settled.progressSteps);
     expect(settled.progressSteps).toBe(20);
     expect(results).toHaveLength(1);
   });

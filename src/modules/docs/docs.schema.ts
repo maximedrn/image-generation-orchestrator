@@ -164,6 +164,9 @@ const ModelViewSchema: Schema.Schema<ModelView> = Schema.Struct({
   available: Schema.Boolean.annotations({
     description: DocsDescription.modelAvailable,
   }),
+  controlNetModels: Schema.Array(Schema.NonEmptyString).annotations({
+    description: DocsDescription.modelControlNets,
+  }),
   features: Schema.Array(
     Schema.Literal(
       ModelFeature.controlNet,
@@ -172,6 +175,7 @@ const ModelViewSchema: Schema.Schema<ModelView> = Schema.Struct({
       ModelFeature.inpaint,
       ModelFeature.ipAdapter,
       ModelFeature.lora,
+      ModelFeature.multiControlNet,
       ModelFeature.referenceImages,
     ),
   ).annotations({ description: DocsDescription.modelFeatures }),

@@ -94,6 +94,7 @@ const createFakeGatewayLayer = (
       behaviour.capabilitiesHang
         ? Effect.never
         : Effect.succeed({
+            controlNetModels: [],
             features: FakeEngineFeatures,
             loras: behaviour.loras ?? [
               {
@@ -118,6 +119,7 @@ const createFakeGatewayLayer = (
 /** Knobs a scenario uses to shape its runtime. */
 interface RuntimeOptions {
   readonly engine?: EngineBehaviour;
+  readonly engineUrl?: string;
   /** Left at zero so the background dispatcher never claims a queued job. */
   readonly maxRunningJobs?: number;
   readonly pollIntervalMs?: number;
@@ -135,7 +137,12 @@ interface RuntimeOptions {
 const createRuntimeHarness = (options: RuntimeOptions = {}): RuntimeHarness => {
   const storageRoot: string = `${TestTempRoot}/platform-e2e-${crypto.randomUUID()}`;
   const base: PlatformConfig = createPlatformConfigFixture(storageRoot);
-  const engines: readonly EngineConfig[] = base.engines;
+  const engines: readonly EngineConfig[] = base.engines.map(
+    (engine: EngineConfig): EngineConfig => ({
+      ...engine,
+      url: options.engineUrl ?? engine.url,
+    }),
+  );
   const config: PlatformConfig = {
     ...base,
     engines,

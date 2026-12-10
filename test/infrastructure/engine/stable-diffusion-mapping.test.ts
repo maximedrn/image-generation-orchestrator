@@ -9,6 +9,7 @@ import type {
   StableDiffusionJob,
   StableDiffusionJobStatusValue,
 } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.types";
+import { StableDiffusionJobSchema } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.types";
 import {
   toEngineImageResult,
   toEngineImageResultSet,
@@ -16,10 +17,12 @@ import {
   toEngineJobStatus,
 } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.utils";
 import { OutputFormat } from "@app/modules/jobs/job.constants";
+import type { JobCreateRequest } from "@app/modules/jobs/job.types";
 import {
   TestImagePayload,
   TestRemoteJobId,
 } from "@test/fixtures/test.constants";
+import { Schema } from "effect";
 
 /** Native job payload satisfying the decoded stable-diffusion.cpp contract. */
 const NativeJobFixture: StableDiffusionJob = {
@@ -33,6 +36,38 @@ const NativeJobFixture: StableDiffusionJob = {
   started: null,
   status: StableDiffusionJobStatus.generating,
 };
+
+/** Sampling snapshots paired with single-image and hires batch requests. */
+const SamplingFixture = {
+  batchProgress: { completed: 19, total: 28 },
+  batchRequest: {
+    cfgScale: 7,
+    count: 2,
+    height: 128,
+    hires: { steps: 4 },
+    model: "default",
+    prompt: "a garden",
+    steps: 10,
+    width: 128,
+  } satisfies JobCreateRequest,
+  decoding: {
+    completed: null,
+    pass: 1,
+    stage: "decoding",
+    total: null,
+    unit: null,
+  },
+  firstPass: 1,
+  singleImage: { count: 1, hires: { upscaler: "none" } },
+  singleProgress: { completed: 3, total: 6 },
+  thirdPass: {
+    completed: 3,
+    pass: 3,
+    stage: "sampling",
+    total: 6,
+    unit: "steps",
+  },
+} as const;
 
 describe("stable-diffusion.cpp payload mapping", (): void => {
   test("maps every native status onto the neutral state machine", (): void => {
@@ -97,6 +132,50 @@ describe("stable-diffusion.cpp payload mapping", (): void => {
 });
 
 describe("sampling progress mapping", (): void => {
+  test("projects a native sampling pass onto the full batch and hires budget", (): void => {
+    const job: StableDiffusionJob = Schema.decodeUnknownSync(
+      StableDiffusionJobSchema,
+    )({
+      ...NativeJobFixture,
+      progress: SamplingFixture.thirdPass,
+    });
+    expect(toEngineJob(job, SamplingFixture.batchRequest).progress).toEqual(
+      SamplingFixture.batchProgress,
+    );
+    expect(
+      toEngineJob(job, {
+        ...SamplingFixture.batchRequest,
+        ...SamplingFixture.singleImage,
+      }).progress,
+    ).toBeUndefined();
+  });
+
+  test("uses actual step counts for a single pass and ignores other stages", (): void => {
+    const request: JobCreateRequest = {
+      ...SamplingFixture.batchRequest,
+      ...SamplingFixture.singleImage,
+    };
+    const job: StableDiffusionJob = Schema.decodeUnknownSync(
+      StableDiffusionJobSchema,
+    )({
+      ...NativeJobFixture,
+      progress: {
+        ...SamplingFixture.thirdPass,
+        pass: SamplingFixture.firstPass,
+      },
+    });
+    expect(toEngineJob(job, request).progress).toEqual(
+      SamplingFixture.singleProgress,
+    );
+    const decoding: StableDiffusionJob = Schema.decodeUnknownSync(
+      StableDiffusionJobSchema,
+    )({
+      ...NativeJobFixture,
+      progress: SamplingFixture.decoding,
+    });
+    expect(toEngineJob(decoding, request).progress).toBeUndefined();
+  });
+
   test("carries the progress an engine reports", (): void => {
     const job: EngineJob = toEngineJob({
       ...NativeJobFixture,
@@ -106,8 +185,7 @@ describe("sampling progress mapping", (): void => {
     expect(job.progress).toEqual({ completed: 24, total: 40 });
   });
 
-  test("reports nothing for an engine built without the progress patch", (): void => {
-    // Both fields absent: the adapter must stay usable against a stock build.
+  test("reports nothing when the engine omits telemetry", (): void => {
     expect(toEngineJob(NativeJobFixture).progress).toBeUndefined();
   });
 

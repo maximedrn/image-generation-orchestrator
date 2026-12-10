@@ -60,6 +60,7 @@ const requiredFeatures = (
   ...new Set<ModelFeatureValue>([
     ...modeFeatures(request),
     ...featureWhenPresent(request.controlNet, ModelFeature.controlNet),
+    ...featureWhenPresent(request.controlNets, ModelFeature.multiControlNet),
     ...featureWhenPresent(request.hires, ModelFeature.hires),
     ...featureWhenPresent(request.ipAdapter, ModelFeature.ipAdapter),
     ...((request.loras ?? []).length === 0 ? [] : [ModelFeature.lora]),

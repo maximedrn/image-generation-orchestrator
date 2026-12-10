@@ -1,4 +1,8 @@
-import { JobMode, JobStatus } from "@app/modules/jobs/job.constants";
+import {
+  JobMessage,
+  JobMode,
+  JobStatus,
+} from "@app/modules/jobs/job.constants";
 import type {
   ImageToImageRequest,
   InpaintRequest,
@@ -11,7 +15,7 @@ import {
   JobStrengthSchema,
 } from "@app/modules/jobs/job-conditioning.schema";
 import { JobCommonFields } from "@app/modules/jobs/job-sampling.schema";
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 
 /** Effect Schema for a persisted job status. */
 const JobStatusSchema: Schema.Schema<JobStatusValue> = Schema.Literal(
@@ -69,6 +73,18 @@ const JobCreateRequestSchema: Schema.Schema<
   ImageToImageRequestSchema,
   InpaintRequestSchema,
   TextToImageRequestSchema,
+).pipe(
+  Schema.filter((request: JobCreateRequest): boolean | string => {
+    if (Predicate.isUndefined(request.controlNets)) return true;
+    if (request.mode !== JobMode.inpaint) return JobMessage.controlNetsMode;
+    if (Predicate.isNotUndefined(request.controlNet)) {
+      return JobMessage.controlNetsConflict;
+    }
+    return (
+      Predicate.isUndefined(request.hires) ||
+      JobMessage.controlNetsHiresConflict
+    );
+  }),
 );
 
 export {

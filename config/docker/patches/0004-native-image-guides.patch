@@ -1,0 +1,969 @@
+From 7e84dd76eb6f7f4e00f6425ffc7da7230c488bcc Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Maxime=20Dr=C3=A9an?=
+ <91475935+maximedrn@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 18:46:01 +0100
+Subject: [PATCH 4/4] feat(server): generate ControlNet guides natively
+
+Expose authenticated pose, soft-edge, and depth guide generation in sd-server. Load the ONNX models lazily and return PNGs aligned with the source image.
+---
+ README.md                           |   1 +
+ docs/models/README.md               |   2 +
+ docs/models/image_guides.md         |  65 ++++++
+ examples/common/media_io.cpp        |  14 ++
+ examples/common/media_io.h          |   4 +
+ examples/server/CMakeLists.txt      |  23 ++
+ examples/server/guide_annotator.cpp | 340 ++++++++++++++++++++++++++++
+ examples/server/guide_annotator.h   |  34 +++
+ examples/server/main.cpp            |  27 ++-
+ examples/server/routes_guides.cpp   | 154 +++++++++++++
+ examples/server/routes_guides.h     |  11 +
+ examples/server/runtime.h           |   2 +
+ examples/server/server_access.cpp   |  62 ++++-
+ examples/server/server_access.h     |   2 +
+ 14 files changed, 735 insertions(+), 6 deletions(-)
+ create mode 100644 docs/models/image_guides.md
+ create mode 100644 examples/server/guide_annotator.cpp
+ create mode 100644 examples/server/guide_annotator.h
+ create mode 100644 examples/server/routes_guides.cpp
+ create mode 100644 examples/server/routes_guides.h
+
+diff --git a/README.md b/README.md
+index d7eee4be02ba06a37ca3fc5432b667b4d6ae8f41..f07aa40934909b1a8c3ee173d4fb99358514abd8 100644
+--- a/README.md
++++ b/README.md
+@@ -216,6 +216,7 @@ Browse the [documentation index](./docs/README.md) or jump to a topic:
+ 
+ - [Getting started: build, Docker, CLI, and server](./docs/README.md#get-started)
+ - [Models and components](./docs/models/README.md)
++- [Server image guides](./docs/models/image_guides.md)
+ - [Generation and inputs](./docs/README.md#generation-and-inputs)
+ - [DGL generation scripts](./docs/dgl.md)
+ - [Devices and performance](./docs/README.md#devices-and-performance)
+diff --git a/docs/models/README.md b/docs/models/README.md
+index d24ee7c235321a63cc9b6dd0689a8903d2464fcd..3a474c0bc76803a601eb34c7fc7a3ea554ba61f5 100644
+--- a/docs/models/README.md
++++ b/docs/models/README.md
+@@ -118,6 +118,8 @@ model guide.
+ 
+ ## LoRAs, adapters, and auxiliary models
+ 
++- [Image guides](image_guides.md) for ControlNet pose, soft edges, and depth
++
+ - [ADetailer](adetailer.md)
+ - [AnimateDiff](animatediff.md)
+ - [IP-Adapter](ip_adapter.md)
+diff --git a/docs/models/image_guides.md b/docs/models/image_guides.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..402e0fa84ac140314bbc55e693304ec8d8b3ffbf
+--- /dev/null
++++ b/docs/models/image_guides.md
+@@ -0,0 +1,65 @@
++# Image guides
++
++`sd-server` can prepare source-aligned ControlNet maps with COCO Keypoint
++R-CNN, ControlNet v1.1 HED, and Depth Anything V2 Small. The optional server
++endpoint runs the ONNX checkpoints with the CPU execution provider.
++
++## Model files
++
++| Component | File in `SD_GUIDE_MODEL_DIR` | Required for |
++|---|---|---|
++| Keypoint R-CNN COCO V1 | `pose.onnx` | Both selections |
++| [ControlNet v1.1 HED](https://huggingface.co/lllyasviel/Annotators) | `softedge.onnx` | `guides=all` |
++| [Depth Anything V2 Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf) | `depth.onnx` | `guides=all` |
++
++The files must expose a float32 RGB input named `image` with shape
++`[1, 3, H, W]` and variable height and width. Supply checkpoints with these
++float32 output tensors:
++
++| File | Input values | Outputs |
++|---|---|---|
++| `pose.onnx` | RGB in `[0, 1]` | `scores [N]`, `keypoints [N, 17, 3]`, `keypoint_scores [N, 17]`, for up to five people. Coordinates are in input pixels. |
++| `softedge.onnx` | RGB in `[0, 255]` | `softedge [1, 1, H, W]` edge probabilities |
++| `depth.onnx` | ImageNet-normalized RGB, with both sides multiples of 14 | `depth [1, H, W]` relative inverse depth |
++
++## Usage
++
++### API
++
++Configure CMake with `-DSD_SERVER_IMAGE_GUIDES=ON` and
++`-DSD_GUIDE_ORT_ROOT=<ONNX Runtime 1.26.0 distribution directory>`. Build the
++`sd-server` target. Windows copies the runtime DLL next to the executable.
++On Unix, make ONNX Runtime available to the system dynamic linker.
++
++Set `SD_GUIDE_MODEL_DIR` to your ONNX model directory and configure a
++server API key or a dedicated `SD_GUIDE_API_KEY` for the guide endpoint.
++From the build directory on Linux or macOS:
++
++```sh
++SD_GUIDE_MODEL_DIR=/path/to/guides ./bin/sd-server --api-key-file /path/to/keys
++```
++
++On Windows PowerShell:
++
++```powershell
++$env:SD_GUIDE_MODEL_DIR = 'C:\path\to\guides'
++.\bin\Release\sd-server.exe --api-key-file 'C:\path\to\keys'
++```
++
++The endpoint accepts the source image as the raw request body.
++
++```sh
++curl -H "Authorization: Bearer $GUIDE_KEY" -H "Content-Type: image/png" \
++  --data-binary @photo.png 'http://127.0.0.1:1234/sdcpp/v1/image_guides?guides=all'
++```
++
++The JSON response has base64 PNG fields `pose`, `softedge`, and `depth`.
++`pose` is null when there is no usable skeleton. With `guides=pose` the
++response contains only `pose`. The brightest depth values are closest.
++
++## Notes and limitations
++
++Uploads are limited to 16 MiB, 4,194,304 decoded pixels, and 8,192 pixels
++per side. One upload or computation occupies the annotation slot at a time.
++Model sessions are created on first use and reused by later requests.
++WebP inputs require a server build with WebP enabled.
+diff --git a/examples/common/media_io.cpp b/examples/common/media_io.cpp
+index 902777f50e94d7dff799a7b60fcae75669993e7e..fe179433a2213410a8477ff5eed8c042e4493173 100644
+--- a/examples/common/media_io.cpp
++++ b/examples/common/media_io.cpp
+@@ -11,6 +11,20 @@
+ #define STB_IMAGE_RESIZE_IMPLEMENTATION
+ #include "stb_image_resize.h"
+ 
++bool resize_rgb_image(const SDImage& source, uint8_t* pixels, int width, int height) {
++    return stbir_resize_uint8(source.data, static_cast<int>(source.width),
++                              static_cast<int>(source.height), 0, pixels, width, height, 0, 3) != 0;
++}
++
++bool resize_guide_plane(const float* source, int width, int height, int stride,
++                        float* pixels, int output_width, int output_height, bool cubic) {
++    return stbir_resize_float_generic(source, width, height, stride * static_cast<int>(sizeof(float)),
++                                      pixels, output_width, output_height, 0, 1, -1, 0,
++                                      STBIR_EDGE_CLAMP,
++                                      cubic ? STBIR_FILTER_CATMULLROM : STBIR_FILTER_TRIANGLE,
++                                      STBIR_COLORSPACE_LINEAR, nullptr) != 0;
++}
++
+ using MediaResult = std::unique_ptr<sd_dgl_result_t, decltype(&sd_dgl_result_free)>;
+ 
+ static MediaResult run_media(const std::string& source, const sd_dgl_input_t* inputs = nullptr, size_t count = 0) {
+diff --git a/examples/common/media_io.h b/examples/common/media_io.h
+index d3f210ca7de3dd0f5079cea51814905233917c3e..3af02f4cc8037487d5daf3f39893609470712c0f 100644
+--- a/examples/common/media_io.h
++++ b/examples/common/media_io.h
+@@ -68,6 +68,10 @@ uint8_t* load_image_from_memory(const char* image_bytes,
+                                 int expected_height  = 0,
+                                 int expected_channel = 3);
+ 
++bool resize_rgb_image(const SDImage& source, uint8_t* pixels, int width, int height);
++bool resize_guide_plane(const float* source, int width, int height, int stride,
++                        float* pixels, int output_width, int output_height, bool cubic);
++
+ int create_video_from_sd_images(const char* filename,
+                                 SDImage* images,
+                                 int num_images,
+diff --git a/examples/server/CMakeLists.txt b/examples/server/CMakeLists.txt
+index b766fc563de123d3cf7a29fe058fbf02c38fdead..a352b52163b015e9709b4870bd74c407de0f5060 100644
+--- a/examples/server/CMakeLists.txt
++++ b/examples/server/CMakeLists.txt
+@@ -1,6 +1,8 @@
+ set(TARGET sd-server)
+ 
+ option(SD_SERVER_BUILD_FRONTEND "Build server frontend with pnpm" ON)
++option(SD_SERVER_IMAGE_GUIDES "Build image guide annotation into sd-server" OFF)
++set(SD_GUIDE_ORT_ROOT "" CACHE PATH "Root of the ONNX Runtime C/C++ distribution")
+ 
+ set(FRONTEND_DIR "${CMAKE_CURRENT_SOURCE_DIR}/frontend")
+ set(GENERATED_HTML_HEADER "${FRONTEND_DIR}/dist/gen_index_html.h")
+@@ -122,6 +124,27 @@ target_include_directories(${TARGET} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+ install(TARGETS ${TARGET} RUNTIME)
+ target_link_libraries(${TARGET} PRIVATE stable-diffusion ${CMAKE_THREAD_LIBS_INIT})
+ sd_add_download(${TARGET})
++if(SD_SERVER_IMAGE_GUIDES)
++    find_path(SD_GUIDE_ORT_INCLUDE onnxruntime_cxx_api.h
++        HINTS "${SD_GUIDE_ORT_ROOT}" PATH_SUFFIXES include include/onnxruntime/core/session REQUIRED)
++    find_library(SD_GUIDE_ORT_LIBRARY onnxruntime
++        HINTS "${SD_GUIDE_ORT_ROOT}" PATH_SUFFIXES lib lib64 REQUIRED)
++    target_sources(${TARGET} PRIVATE guide_annotator.cpp routes_guides.cpp)
++    target_compile_definitions(${TARGET} PRIVATE SD_SERVER_IMAGE_GUIDES)
++    target_include_directories(${TARGET} SYSTEM PRIVATE "${SD_GUIDE_ORT_INCLUDE}")
++    target_link_libraries(${TARGET} PRIVATE "${SD_GUIDE_ORT_LIBRARY}")
++    if(SD_WEBP)
++        target_compile_definitions(${TARGET} PRIVATE SD_GUIDE_USE_WEBP)
++        target_link_libraries(${TARGET} PRIVATE webp)
++    endif()
++    if(WIN32)
++        find_file(SD_GUIDE_ORT_DLL onnxruntime.dll
++            HINTS "${SD_GUIDE_ORT_ROOT}" PATH_SUFFIXES lib bin REQUIRED)
++        add_custom_command(TARGET ${TARGET} POST_BUILD
++            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SD_GUIDE_ORT_DLL}" "$<TARGET_FILE_DIR:${TARGET}>")
++        install(FILES "${SD_GUIDE_ORT_DLL}" DESTINATION bin)
++    endif()
++endif()
+ 
+ # due to httplib; it contains a pragma for MSVC, but other things need explicit flags
+ if(WIN32 AND NOT MSVC)
+diff --git a/examples/server/guide_annotator.cpp b/examples/server/guide_annotator.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..da42bcf235748c910890f1ca17fd78da7d519150
+--- /dev/null
++++ b/examples/server/guide_annotator.cpp
+@@ -0,0 +1,340 @@
++#include "guide_annotator.h"
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <optional>
++#include <stdexcept>
++#include <thread>
++#include <utility>
++
++#include <onnxruntime_cxx_api.h>
++
++#include "common/media_io.h"
++
++namespace sd::guides {
++
++    struct Size {
++        int width;
++        int height;
++
++        size_t area() const {
++            return static_cast<size_t>(width) * static_cast<size_t>(height);
++        }
++    };
++
++    struct Point {
++        int x;
++        int y;
++    };
++
++    using RGB    = std::array<uint8_t, 3>;
++    using Inputs = std::vector<float>;
++    using Joint  = std::optional<Point>;
++
++    static constexpr int k_pose_long_edge   = 896;
++    static constexpr int k_pose_joints      = 17;
++    static constexpr int k_pose_people      = 5;
++    static constexpr int k_hed_long_edge    = 768;
++    static constexpr int k_hed_minimum_side = 16;
++    static constexpr int k_depth_long_edge  = 518;
++    static constexpr int k_depth_patch      = 14;
++    static constexpr std::array<int, k_pose_joints> k_coco_to_openpose{
++        0,
++        15,
++        14,
++        17,
++        16,
++        5,
++        2,
++        6,
++        3,
++        7,
++        4,
++        11,
++        8,
++        12,
++        9,
++        13,
++        10,
++    };
++    static constexpr std::array<Point, 17> k_limbs{{
++        {1, 2},
++        {1, 5},
++        {2, 3},
++        {3, 4},
++        {5, 6},
++        {6, 7},
++        {1, 8},
++        {8, 9},
++        {9, 10},
++        {1, 11},
++        {11, 12},
++        {12, 13},
++        {1, 0},
++        {0, 14},
++        {14, 16},
++        {0, 15},
++        {15, 17},
++    }};
++    static constexpr std::array<RGB, 18> k_colors{{
++        {255, 0, 0},
++        {255, 85, 0},
++        {255, 170, 0},
++        {255, 255, 0},
++        {170, 255, 0},
++        {85, 255, 0},
++        {0, 255, 0},
++        {0, 255, 85},
++        {0, 255, 170},
++        {0, 255, 255},
++        {0, 170, 255},
++        {0, 85, 255},
++        {0, 0, 255},
++        {85, 0, 255},
++        {170, 0, 255},
++        {255, 0, 255},
++        {255, 0, 170},
++        {255, 0, 85},
++    }};
++
++    static Size image_size(const SDImage& image) {
++        return {static_cast<int>(image.width), static_cast<int>(image.height)};
++    }
++
++    static Size fit_long_edge(Size source, int long_edge, int multiple = 1) {
++        const double scale = static_cast<double>(long_edge) / std::max(source.width, source.height);
++        return {
++            std::max(1, static_cast<int>(std::lround(source.width * scale / multiple))) * multiple,
++            std::max(1, static_cast<int>(std::lround(source.height * scale / multiple))) * multiple,
++        };
++    }
++
++    static Inputs prepare_image(const SDImage& source, Size resized, Size canvas, const std::array<float, 3>& bias, const std::array<float, 3>& scale) {
++        std::vector<uint8_t> rgb(resized.area() * 3);
++        if (!resize_rgb_image(source, rgb.data(), resized.width, resized.height)) {
++            throw std::runtime_error("could not resize guide input");
++        }
++        Inputs input(canvas.area() * 3, 0.0f);
++        for (int y = 0; y < canvas.height; ++y) {
++            const size_t source_row = static_cast<size_t>(std::min(y, resized.height - 1)) * resized.width;
++            const size_t output_row = static_cast<size_t>(y) * canvas.width;
++            for (int x = 0; x < canvas.width; ++x) {
++                const size_t source_pixel = source_row + std::min(x, resized.width - 1);
++                for (size_t channel = 0; channel < 3; ++channel) {
++                    input[channel * canvas.area() + output_row + x] = rgb[source_pixel * 3 + channel] * scale[channel] + bias[channel];
++                }
++            }
++        }
++        return input;
++    }
++
++    static std::vector<Ort::Value> run_model(Ort::Session& session, Inputs& input, Size canvas, const char* const* outputs, size_t output_count) {
++        const std::array<int64_t, 4> shape{1, 3, canvas.height, canvas.width};
++        const Ort::MemoryInfo memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
++        const Ort::Value tensor      = Ort::Value::CreateTensor<float>(memory, input.data(), input.size(),
++                                                                       shape.data(), shape.size());
++        const char* const input_name = "image";
++        return session.Run(Ort::RunOptions{}, &input_name, &tensor, 1, outputs, output_count);
++    }
++
++    static std::vector<int64_t> float_shape(const Ort::Value& value) {
++        if (!value.IsTensor()) {
++            throw std::runtime_error("guide model output is not a tensor");
++        }
++        const Ort::TensorTypeAndShapeInfo info = value.GetTensorTypeAndShapeInfo();
++        if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
++            throw std::runtime_error("guide model output is not float32");
++        }
++        return info.GetShape();
++    }
++
++    static std::vector<uint8_t> render_plane(const Ort::Value& output, Size canvas, Size crop, Size source, bool relative_depth) {
++        const std::vector<int64_t> expected = relative_depth
++                                                  ? std::vector<int64_t>{1, canvas.height, canvas.width}
++                                                  : std::vector<int64_t>{1, 1, canvas.height, canvas.width};
++        if (float_shape(output) != expected) {
++            throw std::runtime_error("unexpected guide model output dimensions");
++        }
++        std::vector<float> resized(source.area());
++        if (!resize_guide_plane(output.GetTensorData<float>(), crop.width, crop.height, canvas.width,
++                                resized.data(), source.width, source.height, relative_depth) ||
++            !std::all_of(resized.begin(), resized.end(), [](float value) { return std::isfinite(value); })) {
++            throw std::runtime_error("invalid guide map");
++        }
++        float lower = 0.0f;
++        float range = 1.0f;
++        if (relative_depth) {
++            const std::pair<std::vector<float>::const_iterator, std::vector<float>::const_iterator> bounds =
++                std::minmax_element(resized.cbegin(), resized.cend());
++            lower = *bounds.first;
++            range = *bounds.second - lower;
++        }
++        std::vector<uint8_t> pixels(source.area(), 0);
++        if (range > 0.0f) {
++            std::transform(resized.cbegin(), resized.cend(), pixels.begin(), [lower, range](float value) -> uint8_t {
++                return static_cast<uint8_t>(255.0f * std::clamp((value - lower) / range, 0.0f, 1.0f));
++            });
++        }
++        return pixels;
++    }
++
++    static void paint_disk(std::vector<uint8_t>& raster, Size size, Point center, int radius, const RGB& color) {
++        for (int y = std::max(0, center.y - radius); y <= std::min(size.height - 1, center.y + radius); ++y) {
++            const int dy = y - center.y;
++            for (int x = std::max(0, center.x - radius); x <= std::min(size.width - 1, center.x + radius); ++x) {
++                const int dx = x - center.x;
++                if (dx * dx + dy * dy <= radius * radius) {
++                    const size_t offset = (static_cast<size_t>(y) * size.width + x) * 3;
++                    std::copy(color.begin(), color.end(), raster.data() + offset);
++                }
++            }
++        }
++    }
++
++    static void paint_limb(std::vector<uint8_t>& raster, Size size, Point start, Point end, int radius, RGB color) {
++        for (uint8_t& component : color) {
++            component = static_cast<uint8_t>(static_cast<float>(component) * 0.6f);
++        }
++        const int steps = std::max(std::abs(end.x - start.x), std::abs(end.y - start.y));
++        if (steps == 0) {
++            paint_disk(raster, size, start, radius, color);
++            return;
++        }
++        // Sample one center per pixel along the dominant axis for continuous thick limbs.
++        for (int step = 0; step <= steps; ++step) {
++            const double t = static_cast<double>(step) / steps;
++            const Point point{
++                start.x + static_cast<int>(std::lround(t * (end.x - start.x))),
++                start.y + static_cast<int>(std::lround(t * (end.y - start.y))),
++            };
++            paint_disk(raster, size, point, radius, color);
++        }
++    }
++
++    static Joint project_joint(float x, float y, Size source, Size resized) {
++        const double width  = resized.width;
++        const double height = resized.height;
++        if (!std::isfinite(x) || !std::isfinite(y) || x < 0.0f || x >= width || y < 0.0f || y >= height) {
++            return std::nullopt;
++        }
++        return Point{
++            std::min(source.width - 1, static_cast<int>(std::lround(static_cast<double>(x) * source.width / width))),
++            std::min(source.height - 1, static_cast<int>(std::lround(static_cast<double>(y) * source.height / height))),
++        };
++    }
++
++    static std::vector<uint8_t> render_pose(const std::vector<Ort::Value>& result, Size size, Size resized) {
++        const std::vector<int64_t> people = float_shape(result[0]);
++        if (people.size() != 1 || people[0] < 0 || people[0] > k_pose_people ||
++            float_shape(result[1]) != std::vector<int64_t>{people[0], k_pose_joints, 3} ||
++            float_shape(result[2]) != std::vector<int64_t>{people[0], k_pose_joints}) {
++            throw std::runtime_error("unexpected pose model output dimensions");
++        }
++        const float* confidence = result[0].GetTensorData<float>();
++        const float* keypoints  = result[1].GetTensorData<float>();
++        const float* scores     = result[2].GetTensorData<float>();
++        const int radius        = std::max(1, static_cast<int>(std::lround(std::min(size.width, size.height) / 128.0)));
++        std::vector<uint8_t> raster;
++        for (int64_t person = 0; person < people[0]; ++person) {
++            if (!(confidence[person] >= 0.7f)) {
++                continue;
++            }
++            std::array<Joint, 18> joints{};
++            for (size_t index = 0; index < k_coco_to_openpose.size(); ++index) {
++                const size_t joint = static_cast<size_t>(person) * k_pose_joints + index;
++                if (scores[joint] > 0.0f) {
++                    joints[k_coco_to_openpose[index]] =
++                        project_joint(keypoints[joint * 3], keypoints[joint * 3 + 1], size, resized);
++                }
++            }
++            // COCO provides shoulder joints, while the OpenPose palette also expects a neck.
++            if (joints[2] && joints[5]) {
++                joints[1] = Point{(joints[2]->x + joints[5]->x) / 2, (joints[2]->y + joints[5]->y) / 2};
++            }
++            bool drawn = false;
++            for (size_t index = 0; index < k_limbs.size(); ++index) {
++                const Point limb = k_limbs[index];
++                if (joints[limb.x] && joints[limb.y]) {
++                    if (raster.empty()) {
++                        raster.resize(size.area() * 3, 0);
++                    }
++                    paint_limb(raster, size, *joints[limb.x], *joints[limb.y], radius, k_colors[index]);
++                    drawn = true;
++                }
++            }
++            if (drawn) {
++                for (size_t joint = 0; joint < joints.size(); ++joint) {
++                    if (joints[joint]) {
++                        paint_disk(raster, size, *joints[joint], radius, k_colors[joint]);
++                    }
++                }
++            }
++        }
++        return raster;
++    }
++
++}  // namespace sd::guides
++
++struct GuideAnnotator::Models {
++    std::filesystem::path directory;
++    Ort::Env environment{ORT_LOGGING_LEVEL_ERROR, "sd-guides"};
++    Ort::SessionOptions options;
++    std::unique_ptr<Ort::Session> pose;
++    std::unique_ptr<Ort::Session> softedge;
++    std::unique_ptr<Ort::Session> depth;
++
++    explicit Models(const std::filesystem::path& model_directory) : directory(model_directory) {
++        options.SetIntraOpNumThreads(static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 4u)));
++    }
++
++    Ort::Session& session(std::unique_ptr<Ort::Session>& cached, const char* filename) {
++        if (!cached) {
++            const std::filesystem::path path = directory / filename;
++            cached                           = std::make_unique<Ort::Session>(environment, path.c_str(), options);
++        }
++        return *cached;
++    }
++};
++
++GuideAnnotator::GuideAnnotator(const std::filesystem::path& directory)
++    : models_(std::make_unique<Models>(directory)) {}
++
++GuideAnnotator::~GuideAnnotator() = default;
++
++GuideMaps GuideAnnotator::annotate(const SDImage& source, GuideSelection selection) {
++    using namespace sd::guides;
++    const Size size      = image_size(source);
++    const int long_edge  = std::max(size.width, size.height);
++    const Size pose_size = fit_long_edge(size, std::min(k_pose_long_edge, long_edge));
++    const std::array<float, 3> zero{0.0f, 0.0f, 0.0f};
++    constexpr float unit = 1.0f / 255.0f;
++    Inputs pose_input    = prepare_image(source, pose_size, pose_size, zero, {unit, unit, unit});
++    const std::array<const char*, 3> pose_outputs{"scores", "keypoints", "keypoint_scores"};
++    const std::vector<Ort::Value> pose = run_model(models_->session(models_->pose, "pose.onnx"),
++                                                   pose_input, pose_size, pose_outputs.data(), pose_outputs.size());
++    GuideMaps maps;
++    maps.pose = render_pose(pose, size, pose_size);
++    if (selection == GuideSelection::POSE) {
++        return maps;
++    }
++
++    const Size hed_size = fit_long_edge(size, std::min(k_hed_long_edge, long_edge));
++    const Size hed_canvas{std::max(k_hed_minimum_side, hed_size.width), std::max(k_hed_minimum_side, hed_size.height)};
++    Inputs hed_input                  = prepare_image(source, hed_size, hed_canvas, zero, {1.0f, 1.0f, 1.0f});
++    const char* const hed_output      = "softedge";
++    const std::vector<Ort::Value> hed = run_model(models_->session(models_->softedge, "softedge.onnx"),
++                                                  hed_input, hed_canvas, &hed_output, 1);
++    maps.softedge                     = render_plane(hed.front(), hed_canvas, hed_size, size, false);
++
++    const Size depth_size = fit_long_edge(size, k_depth_long_edge, k_depth_patch);
++    // Depth Anything V2 takes patch-aligned RGB with the ImageNet normalization.
++    Inputs depth_input                  = prepare_image(source, depth_size, depth_size,
++                                                        {-0.485f / 0.229f, -0.456f / 0.224f, -0.406f / 0.225f},
++                                                        {unit / 0.229f, unit / 0.224f, unit / 0.225f});
++    const char* const depth_output      = "depth";
++    const std::vector<Ort::Value> depth = run_model(models_->session(models_->depth, "depth.onnx"),
++                                                    depth_input, depth_size, &depth_output, 1);
++    maps.depth                          = render_plane(depth.front(), depth_size, depth_size, size, true);
++    return maps;
++}
+diff --git a/examples/server/guide_annotator.h b/examples/server/guide_annotator.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e8ead63ac3252b38bcd69330371397f8cbe4306a
+--- /dev/null
++++ b/examples/server/guide_annotator.h
+@@ -0,0 +1,34 @@
++#ifndef __SD_EXAMPLES_SERVER_GUIDE_ANNOTATOR_H__
++#define __SD_EXAMPLES_SERVER_GUIDE_ANNOTATOR_H__
++
++#include <cstdint>
++#include <filesystem>
++#include <memory>
++#include <vector>
++
++struct SDImage;
++
++enum class GuideSelection {
++    POSE,
++    ALL,
++};
++
++struct GuideMaps {
++    std::vector<uint8_t> pose;
++    std::vector<uint8_t> softedge;
++    std::vector<uint8_t> depth;
++};
++
++class GuideAnnotator {
++    struct Models;
++    std::unique_ptr<Models> models_;
++
++public:
++    explicit GuideAnnotator(const std::filesystem::path& directory);
++    ~GuideAnnotator();
++
++    // All rasters share the source pixel grid. An empty pose means no usable limbs.
++    GuideMaps annotate(const SDImage& source, GuideSelection selection);
++};
++
++#endif
+diff --git a/examples/server/main.cpp b/examples/server/main.cpp
+index 50facc3b95c171599b33c719d08b0150876406e3..3e29e9b8a6a83abb10920a53ef3848a1df41fe7d 100644
+--- a/examples/server/main.cpp
++++ b/examples/server/main.cpp
+@@ -24,6 +24,7 @@
+ #include "common/resource_owners.hpp"
+ #include "model_catalog.h"
+ #include "routes.h"
++#include "routes_guides.h"
+ #include "runtime.h"
+ 
+ #ifdef HAVE_INDEX_HTML
+@@ -293,6 +294,21 @@ int main(int argc, const char** argv) {
+     parse_args(argc, argv, svr_params, ctx_params, default_gen_params);
+     const LogCallbackRegistration log_callback(sd_log_cb, &svr_params);
+ 
++#ifdef SD_SERVER_IMAGE_GUIDES
++    const char* const guide_directory = std::getenv("SD_GUIDE_MODEL_DIR");
++    if (guide_directory != nullptr && guide_directory[0] != '\0') {
++        svr_params.guide_model_dir = guide_directory;
++        const char* const guide_key = std::getenv("SD_GUIDE_API_KEY");
++        if (guide_key != nullptr && guide_key[0] != '\0') {
++            svr_params.guide_api_keys.emplace_back(guide_key);
++        }
++        if (svr_params.guide_api_keys.empty() && svr_params.api_keys.empty()) {
++            LOG_ERROR("Image guides require SD_GUIDE_API_KEY or a server API key");
++            return EXIT_FAILURE;
++        }
++    }
++#endif
++
+     LOG_VERBOSE("version: %s", version_string().c_str());
+     LOG_VERBOSE("%s", sd_get_system_info());
+     LOG_DEBUG("%s", svr_params.to_string().c_str());
+@@ -350,9 +366,16 @@ int main(int argc, const char** argv) {
+         return 1;
+     }
+ 
+-    std::thread async_worker(async_job_worker, std::ref(runtime));
+-
+     SDHttpServer svr(svr_params);
++#ifdef SD_SERVER_IMAGE_GUIDES
++    try {
++        register_image_guide_endpoint(svr, svr_params);
++    } catch (const std::exception& error) {
++        LOG_ERROR("Image guide setup failed: %s", error.what());
++        return EXIT_FAILURE;
++    }
++#endif
++    std::thread async_worker(async_job_worker, std::ref(runtime));
+ 
+     std::string index_html;
+ #ifdef HAVE_INDEX_HTML
+diff --git a/examples/server/routes_guides.cpp b/examples/server/routes_guides.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..6a66f448f3a60ae8d6e3397711fef88b6dc96b2b
+--- /dev/null
++++ b/examples/server/routes_guides.cpp
+@@ -0,0 +1,154 @@
++#include "routes_guides.h"
++
++#include "server_access.h"
++
++#include <chrono>
++#include <filesystem>
++#include <memory>
++#include <mutex>
++#include <stdexcept>
++#include <string>
++
++#include "common/media_io.h"
++#include "guide_annotator.h"
++#include "runtime.h"
++
++#define STB_IMAGE_STATIC
++#define STB_IMAGE_IMPLEMENTATION
++#define STBI_NO_STDIO
++#include "stb_image.h"
++
++#ifdef SD_GUIDE_USE_WEBP
++#include <webp/decode.h>
++#endif
++
++static constexpr size_t k_max_guide_body   = 16 * 1024 * 1024;
++static constexpr size_t k_max_guide_pixels = 4 * 1024 * 1024;
++static constexpr int k_max_guide_side      = 8192;
++static constexpr std::chrono::seconds k_guide_upload_timeout{30};
++
++struct GuideEndpoint {
++    GuideAnnotator annotator;
++    std::mutex slot;
++
++    explicit GuideEndpoint(const std::filesystem::path& directory) : annotator(directory) {}
++};
++
++static void guide_error(httplib::Response& response, int status, const char* message) {
++    response.status = status;
++    response.set_content(json{{"error", message}}.dump(), "application/json");
++}
++
++static void reject_guide_upload(httplib::Response& response, int status, const char* message) {
++    SDHttpServer::close_after_response();
++    guide_error(response, status, message);
++}
++
++static std::string encode_guide(const std::vector<uint8_t>& map, int width, int height, int channels) {
++    const std::vector<uint8_t> png = encode_image_to_vector(EncodedImageFormat::PNG, map.data(), width, height, channels);
++    if (png.empty()) {
++        throw std::runtime_error("could not encode guide");
++    }
++    return base64_encode(png);
++}
++
++static bool probe_image_dimensions(const std::string& bytes, int& width, int& height) {
++    const uint8_t* data = reinterpret_cast<const uint8_t*>(bytes.data());
++#ifdef SD_GUIDE_USE_WEBP
++    if (WebPGetInfo(data, bytes.size(), &width, &height)) {
++        return true;
++    }
++#endif
++    return stbi_info_from_memory(data, static_cast<int>(bytes.size()), &width, &height, nullptr) != 0;
++}
++
++static void annotate_guide_body(GuideEndpoint& endpoint, const std::string& bytes, GuideSelection selection, httplib::Response& response) {
++    int width        = 0;
++    int height       = 0;
++    if (bytes.empty() || !probe_image_dimensions(bytes, width, height) || width <= 0 || height <= 0) {
++        guide_error(response, 400, "Invalid image");
++        return;
++    }
++    if (width > k_max_guide_side || height > k_max_guide_side ||
++        static_cast<size_t>(width) * static_cast<size_t>(height) > k_max_guide_pixels) {
++        guide_error(response, 413, "Image exceeds the input limit");
++        return;
++    }
++    int decoded_width  = 0;
++    int decoded_height = 0;
++    int channels       = 0;
++    const FreeUniquePtr<uint8_t> source(load_image_from_memory(bytes.data(), bytes.size(), decoded_width, decoded_height, channels));
++    if (!source || decoded_width != width || decoded_height != height || channels != 3) {
++        guide_error(response, 400, "Invalid image");
++        return;
++    }
++    try {
++        const SDImage image{static_cast<uint32_t>(width), static_cast<uint32_t>(height), 3, source.get()};
++        const GuideMaps maps = endpoint.annotator.annotate(image, selection);
++        json result{{"pose", nullptr}};
++        if (!maps.pose.empty()) {
++            result["pose"] = encode_guide(maps.pose, width, height, 3);
++        }
++        if (selection == GuideSelection::ALL) {
++            result["softedge"] = encode_guide(maps.softedge, width, height, 1);
++            result["depth"]    = encode_guide(maps.depth, width, height, 1);
++        }
++        response.set_content(result.dump(), "application/json");
++    } catch (const std::exception& error) {
++        LOG_WARN("Image guide inference failed: %s", error.what());
++        guide_error(response, 503, "Guide inference unavailable");
++    }
++}
++
++static void read_and_annotate(GuideEndpoint& endpoint, const httplib::Request& request, httplib::Response& response, const httplib::ContentReader& reader) {
++    const std::string mode = request.has_param("guides") ? request.get_param_value("guides") : "all";
++    if ((mode != "all" && mode != "pose") || request.get_param_value_count("guides") > 1) {
++        reject_guide_upload(response, 400, "guides must be all or pose");
++        return;
++    }
++    if (request.get_header_value_u64("Content-Length") > k_max_guide_body) {
++        reject_guide_upload(response, 413, "Image exceeds the input limit");
++        return;
++    }
++    // Reserve the slot before reading, so concurrent uploads cannot queue large images in RAM.
++    const std::unique_lock<std::mutex> lock(endpoint.slot, std::try_to_lock);
++    if (!lock.owns_lock()) {
++        response.set_header("Retry-After", "1");
++        reject_guide_upload(response, 503, "Annotation service busy");
++        return;
++    }
++    std::string bytes;
++    bool oversized                                       = false;
++    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + k_guide_upload_timeout;
++    if (!reader([&](const char* chunk, size_t count) -> bool {
++            oversized = count > k_max_guide_body - bytes.size();
++            if (oversized || std::chrono::steady_clock::now() > deadline) {
++                return false;
++            }
++            bytes.append(chunk, count);
++            return true;
++        })) {
++        if (oversized) {
++            reject_guide_upload(response, 413, "Image exceeds the input limit");
++        } else {
++            reject_guide_upload(response, 400, "Invalid image");
++        }
++        return;
++    }
++    annotate_guide_body(endpoint, bytes, mode == "pose" ? GuideSelection::POSE : GuideSelection::ALL, response);
++}
++
++void register_image_guide_endpoint(SDHttpServer& server, const SDSvrParams& params) {
++    if (params.guide_model_dir.empty()) {
++        return;
++    }
++    const std::shared_ptr<GuideEndpoint> endpoint =
++        std::make_shared<GuideEndpoint>(std::filesystem::u8path(params.guide_model_dir));
++    server.Post(k_image_guides_path, [endpoint](const httplib::Request& request, httplib::Response& response,
++                                                const httplib::ContentReader& reader) {
++        read_and_annotate(*endpoint, request, response, reader);
++    });
++    server.Post(k_image_guides_path, [](const httplib::Request&, httplib::Response& response) {
++        guide_error(response, 400, "Invalid image");
++    });
++}
+diff --git a/examples/server/routes_guides.h b/examples/server/routes_guides.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..80e703e0bf7c83528d7c56e427eec337fd35c441
+--- /dev/null
++++ b/examples/server/routes_guides.h
+@@ -0,0 +1,11 @@
++#ifndef __SD_EXAMPLES_SERVER_ROUTES_GUIDES_H__
++#define __SD_EXAMPLES_SERVER_ROUTES_GUIDES_H__
++
++class SDHttpServer;
++struct SDSvrParams;
++
++inline constexpr char k_image_guides_path[] = "/sdcpp/v1/image_guides";
++
++void register_image_guide_endpoint(SDHttpServer& server, const SDSvrParams& params);
++
++#endif
+diff --git a/examples/server/runtime.h b/examples/server/runtime.h
+index 6a34496031bf542cf07aa7449bab7708a866525d..4b9357e5fefd465f6251aeac270c2e303974a324 100644
+--- a/examples/server/runtime.h
++++ b/examples/server/runtime.h
+@@ -39,6 +39,8 @@ struct SDSvrParams {
+     DGLModelSourceOptions download;
+     std::string output_dir;
+     std::vector<std::string> api_keys;
++    std::string guide_model_dir;
++    std::vector<std::string> guide_api_keys;
+     std::string api_key_file;
+     std::vector<std::string> cors_origins;
+     bool normal_exit         = false;
+diff --git a/examples/server/server_access.cpp b/examples/server/server_access.cpp
+index caa9e5c6590032525c2a42b762c12bf4032614e8..3a9ffd61813ab7dfc7c846fbf11e8ee517304d78 100644
+--- a/examples/server/server_access.cpp
++++ b/examples/server/server_access.cpp
+@@ -1,13 +1,16 @@
+ #include "server_access.h"
+ 
+ #include <algorithm>
++#include <array>
+ #include <cctype>
++#include <chrono>
+ #include <filesystem>
+ #include <fstream>
+ #include <sstream>
+ #include <string_view>
+ 
+ #include "runtime.h"
++#include "routes_guides.h"
+ 
+ static bool is_registered_option(const std::vector<ArgOptions>& groups, std::string_view name) {
+     const auto contains = [name](const auto& options) {
+@@ -93,8 +96,15 @@ static bool is_web_ui_request(const httplib::Request& req) {
+     return req.method == "GET" && req.path == "/";
+ }
+ 
++static const std::vector<std::string>& request_api_keys(const SDSvrParams& params, const httplib::Request& req) {
++    if (req.path == k_image_guides_path && !params.guide_api_keys.empty()) {
++        return params.guide_api_keys;
++    }
++    return params.api_keys;
++}
++
+ static bool requires_api_key(const SDSvrParams& params, const httplib::Request& req) {
+-    return !params.api_keys.empty() && req.method != "OPTIONS" && !is_web_ui_request(req);
++    return !request_api_keys(params, req).empty() && req.method != "OPTIONS" && !is_web_ui_request(req);
+ }
+ 
+ static bool api_key_matches(const std::vector<std::string>& keys, std::string_view key) {
+@@ -216,12 +226,16 @@ SDHttpServer::SDHttpServer(const SDSvrParams& params) {
+             res.status            = 204;
+             return HandlerResponse::Handled;
+         }
+-        if (requires_api_key(params, req) && !has_valid_api_key(req, params.api_keys)) {
++        if (requires_api_key(params, req) && !has_valid_api_key(req, request_api_keys(params, req))) {
+             res.status = 401;
+             res.set_header("WWW-Authenticate", "Bearer realm=\"sd-server\"");
+             res.set_content(R"({"error":{"code":401,"message":"Invalid API Key","type":"authentication_error"}})",
+                             "application/json");
+-            close_after_response_ = true;
++            if (req.path == k_image_guides_path) {
++                close_after_response();
++            } else {
++                close_after_response_ = true;
++            }
+             return HandlerResponse::Handled;
+         }
+         return HandlerResponse::Unhandled;
+@@ -243,6 +257,41 @@ SDHttpServer::SDHttpServer(const SDSvrParams& params) {
+ }
+ 
+ thread_local bool SDHttpServer::close_after_response_ = false;
++thread_local bool SDHttpServer::drain_rejected_upload_ = false;
++
++void SDHttpServer::close_after_response() {
++    close_after_response_ = true;
++    drain_rejected_upload_ = true;
++}
++
++static void finish_rejected_upload(socket_t socket) {
++    // A close with unread data can reset the connection before the client receives its response.
++    // Send FIN first and discard only a bounded amount of data from the peer.
++#ifdef _WIN32
++    shutdown(socket, SD_SEND);
++#else
++    shutdown(socket, SHUT_WR);
++#endif
++    constexpr size_t drain_limit = 64 * 1024;
++    const std::chrono::steady_clock::time_point deadline =
++        std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
++    std::array<char, 4096> buffer{};
++    size_t read = 0;
++    while (read < drain_limit) {
++        const std::chrono::microseconds remaining =
++            std::chrono::duration_cast<std::chrono::microseconds>(deadline - std::chrono::steady_clock::now());
++        if (remaining.count() <= 0 ||
++            httplib::detail::select_read(socket, 0, static_cast<time_t>(remaining.count())) <= 0) {
++            break;
++        }
++        const ssize_t count = httplib::detail::read_socket(socket, buffer.data(),
++                                                           std::min(buffer.size(), drain_limit - read), 0);
++        if (count <= 0) {
++            break;
++        }
++        read += static_cast<size_t>(count);
++    }
++}
+ 
+ // cpp-httplib can send Connection: close without stopping its keep-alive loop.
+ // Stop the loop after early responses so unread request bytes are discarded.
+@@ -258,12 +307,17 @@ bool SDHttpServer::process_and_close_socket(socket_t socket) {
+         read_timeout_sec_, read_timeout_usec_, write_timeout_sec_, write_timeout_usec_,
+         [&](httplib::Stream& stream, bool close_connection, bool& connection_closed) {
+             close_after_response_ = false;
++            drain_rejected_upload_ = false;
+             const bool written    = process_request(stream, remote_addr, remote_port, local_addr,
+                                                     local_port, close_connection, connection_closed, nullptr);
+             connection_closed |= close_after_response_;
+             return written;
+         });
+-    httplib::detail::shutdown_socket(socket);
++    if (drain_rejected_upload_ && result) {
++        finish_rejected_upload(socket);
++    } else {
++        httplib::detail::shutdown_socket(socket);
++    }
+     httplib::detail::close_socket(socket);
+     return result;
+ }
+diff --git a/examples/server/server_access.h b/examples/server/server_access.h
+index 074aabac76fa9f03c3f8439dbb25a6e0134b50f8..ef29c272e320a20aa37e70c2344ba4771b721382 100644
+--- a/examples/server/server_access.h
++++ b/examples/server/server_access.h
+@@ -7,9 +7,11 @@ struct SDSvrParams;
+ class SDHttpServer final : public httplib::Server {
+ public:
+     explicit SDHttpServer(const SDSvrParams& params);
++    static void close_after_response();
+ 
+ private:
+     bool process_and_close_socket(socket_t socket) override;
+ 
+     static thread_local bool close_after_response_;
++    static thread_local bool drain_rejected_upload_;
+ };

@@ -1,3 +1,4 @@
+import { ModelFeature } from "@app/core/config/config.constants";
 import type {
   EngineConfig,
   ModelConfig,
@@ -82,6 +83,9 @@ const toModelView = (
     Option.getOrUndefined(capabilities);
   return {
     available: Option.isSome(capabilities),
+    controlNetModels: model.features.includes(ModelFeature.multiControlNet)
+      ? (known?.controlNetModels ?? [])
+      : [],
     features: model.features,
     id,
     loras: (known?.loras ?? []).map(

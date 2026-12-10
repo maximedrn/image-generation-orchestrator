@@ -37,6 +37,7 @@ const FullEngineFeatures: readonly EngineFeatureValue[] = [
 const createCapabilitiesFixture = (
   overrides: Partial<EngineCapabilities> = {},
 ): EngineCapabilities => ({
+  controlNetModels: [],
   features: FullEngineFeatures,
   loras: [],
   outputFormats: [],
@@ -91,6 +92,7 @@ const createModelViewFixture = (
   overrides: Partial<ModelView> = {},
 ): ModelView => ({
   available: true,
+  controlNetModels: [],
   features: [],
   id: TestIdentifier.model,
   loras: [],

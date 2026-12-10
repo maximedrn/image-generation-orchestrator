@@ -37,6 +37,20 @@ interface JobControlNet {
   readonly strength?: number;
 }
 
+/** One model slot with an uploaded guide and conditioning strength. */
+interface JobControlNetSelection {
+  readonly image: JobImageReference;
+  readonly model: string;
+  readonly promptPriority?: boolean;
+  readonly strength: number;
+}
+
+/** Ordered guide list with at least one entry. */
+type JobControlNets = readonly [
+  JobControlNetSelection,
+  ...JobControlNetSelection[],
+];
+
 /** Style conditioning applied through an IP-Adapter the engine has loaded. */
 interface JobIpAdapter {
   readonly image: JobImageReference;
@@ -62,6 +76,7 @@ interface JobCommonRequest {
   readonly cfgScale: number;
   readonly clipSkip?: number;
   readonly controlNet?: JobControlNet;
+  readonly controlNets?: JobControlNets;
   readonly count: number;
   readonly eta?: number;
   readonly guidance?: JobGuidance;
@@ -228,6 +243,8 @@ export type {
   Job,
   JobCommonRequest,
   JobControlNet,
+  JobControlNetSelection,
+  JobControlNets,
   JobCreateRequest,
   JobGuidance,
   JobHires,

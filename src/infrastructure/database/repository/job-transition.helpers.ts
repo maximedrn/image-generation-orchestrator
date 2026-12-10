@@ -1,22 +1,20 @@
 import { OptionalJobField } from "@app/infrastructure/database/database.constants";
 import { jobs } from "@app/infrastructure/database/database.schema";
+import { JobStatus } from "@app/modules/jobs/job.constants";
 import type {
   JobTransition,
   JobTransitionChanges,
 } from "@app/modules/jobs/job.types";
 import { type SQL, sql } from "drizzle-orm";
+import type { SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
 import { Option } from "effect";
 
 /**
  * Partial SET clause accepted by a Drizzle update on the jobs table.
  *
- * The sequence is the one column never assigned a literal: it is always read
- * and incremented by the database, so its type here is the expression rather
- * than the number that expression produces.
+ * Progress updates read the existing database values in the same statement.
  */
-type JobUpdate = Omit<Partial<typeof jobs.$inferInsert>, "progressSequence"> & {
-  readonly progressSequence?: SQL<unknown>;
-};
+type JobUpdate = SQLiteUpdateSetSource<typeof jobs>;
 
 /**
  * Advances the durable progress sequence by one, inside the statement.
@@ -84,6 +82,11 @@ const toJobUpdate = (transition: JobTransition, nowIso: string): JobUpdate => ({
     onSome: (cancelRequested: boolean): JobUpdate => ({ cancelRequested }),
   }),
   progressSequence: advanceProgressSequence(),
+  // The final sampling event can fall between polls. Once the results are
+  // stored, complete any known progress using the latest persisted total.
+  ...(transition.to === JobStatus.succeeded
+    ? { progressStep: jobs.progressSteps }
+    : {}),
   status: transition.to,
   updatedAt: nowIso,
 });

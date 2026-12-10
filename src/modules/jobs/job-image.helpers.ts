@@ -1,14 +1,88 @@
+import type { PlatformConfig } from "@app/core/config/config.types";
 import type { DatabaseError } from "@app/core/errors/error.types";
-import { InvalidRequestError } from "@app/core/errors/error.types";
+import {
+  InvalidRequestError,
+  LimitExceededError,
+} from "@app/core/errors/error.types";
 import type { InputRepositoryShape } from "@app/modules/images/image.interface";
 import type { InputImage } from "@app/modules/images/image.types";
-import { JobMessage, JobMode } from "@app/modules/jobs/job.constants";
-import type { JobCreateRequest } from "@app/modules/jobs/job.types";
+import {
+  JobLimitName,
+  JobMessage,
+  JobMode,
+} from "@app/modules/jobs/job.constants";
+import type {
+  JobControlNetSelection,
+  JobCreateRequest,
+} from "@app/modules/jobs/job.types";
 import { referencedImageIds } from "@app/modules/jobs/job.utils";
-import { Effect, Option } from "effect";
+import { Effect, Option, Predicate } from "effect";
 
 /** Uploads a request references, keyed by the identifier that named them. */
 type ResolvedImages = ReadonlyMap<string, InputImage>;
+
+/** A referenced image failed lookup or its input limits. */
+type ImageValidationError =
+  | DatabaseError
+  | InvalidRequestError
+  | LimitExceededError;
+
+/** Combined sizes of the named guides sent to the engine. */
+interface GuideSize {
+  readonly bytes: number;
+  readonly pixels: number;
+}
+
+/** Starting total for the guide budget. */
+const EmptyGuideSize: GuideSize = { bytes: 0, pixels: 0 } as const;
+
+/**
+ * Bounds encoded and decoded guide data, including repeated references.
+ *
+ * @param {JobCreateRequest} request - Schema-valid request.
+ * @param {ResolvedImages} images - Registry rows for the requested guides.
+ * @param {PlatformConfig["limits"]} limits - Image byte and pixel limits.
+ * @return {Effect.Effect<void, LimitExceededError>} Aggregate limit check.
+ */
+const validateGuideSize = (
+  request: JobCreateRequest,
+  images: ResolvedImages,
+  limits: PlatformConfig["limits"],
+): Effect.Effect<void, LimitExceededError> => {
+  const size: GuideSize = (request.controlNets ?? []).reduce(
+    (total: GuideSize, guide: JobControlNetSelection): GuideSize => {
+      const image: Option.Option<InputImage> = Option.fromNullable(
+        images.get(guide.image.imageId),
+      );
+      if (Option.isNone(image)) return total;
+      return {
+        bytes: total.bytes + image.value.sizeBytes,
+        pixels: total.pixels + image.value.width * image.value.height,
+      };
+    },
+    EmptyGuideSize,
+  );
+  if (size.bytes > limits.maxImageBytes) {
+    return Effect.fail(
+      new LimitExceededError({
+        limit: JobLimitName.imageBytes,
+        message: JobMessage.controlNetsImageBytesExceeded,
+      }),
+    );
+  }
+  const pixelBudget: number =
+    limits.maxControlNetPixels ?? limits.maxInputPixels;
+  return size.pixels > pixelBudget
+    ? Effect.fail(
+        new LimitExceededError({
+          limit: Predicate.isUndefined(limits.maxControlNetPixels)
+            ? JobLimitName.inputPixels
+            : JobLimitName.controlNetPixels,
+          message: JobMessage.controlNetsPixelsExceeded,
+        }),
+      )
+    : Effect.void;
+};
 
 /**
  * Resolves one referenced upload, or reports that it is not there any more.
@@ -73,12 +147,14 @@ const validateMaskDimensions = (
  *
  * @param {InputRepositoryShape} repository - Upload registry.
  * @param {JobCreateRequest} request - Schema-valid request.
- * @returns {Effect.Effect<ResolvedImages, DatabaseError | InvalidRequestError>} Uploads.
+ * @param {PlatformConfig["limits"]} limits - Existing limits for image data.
+ * @return {Effect.Effect<ResolvedImages, ImageValidationError>} Uploads.
  */
 const validateImages = (
   repository: InputRepositoryShape,
   request: JobCreateRequest,
-): Effect.Effect<ResolvedImages, DatabaseError | InvalidRequestError> =>
+  limits: PlatformConfig["limits"],
+): Effect.Effect<ResolvedImages, ImageValidationError> =>
   Effect.forEach(
     referencedImageIds(request),
     (
@@ -101,6 +177,10 @@ const validateImages = (
     Effect.tap(
       (images: ResolvedImages): Effect.Effect<void, InvalidRequestError> =>
         validateMaskDimensions(request, images),
+    ),
+    Effect.tap(
+      (images: ResolvedImages): Effect.Effect<void, LimitExceededError> =>
+        validateGuideSize(request, images, limits),
     ),
   );
 

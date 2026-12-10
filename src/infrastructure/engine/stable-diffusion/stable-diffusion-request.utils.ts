@@ -4,6 +4,7 @@ import type {
   EngineLoraBinding,
 } from "@app/infrastructure/engine/engine.types";
 import type {
+  StableDiffusionControlGuide,
   StableDiffusionGuidance,
   StableDiffusionHires,
   StableDiffusionImageGenerationRequest,
@@ -12,12 +13,14 @@ import type {
 } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.types";
 import { JobMode, OutputFormat } from "@app/modules/jobs/job.constants";
 import type {
+  JobControlNetSelection,
+  JobControlNets,
   JobCreateRequest,
   JobHires,
   JobImageReference,
 } from "@app/modules/jobs/job.types";
 import { hiresScale } from "@app/modules/jobs/job.utils";
-import { Option } from "effect";
+import { Option, Predicate } from "effect";
 
 /**
  * Emits a native field only when the caller asked for it.
@@ -157,6 +160,53 @@ const toNativeConditioning = (
     : {};
 };
 
+/** Native fields carrying the resolved ControlNet guide or guides. */
+interface NativeControlNet {
+  readonly control_image?: string;
+  readonly control_strength?: number;
+  readonly controls?: readonly StableDiffusionControlGuide[];
+}
+
+/**
+ * Pairs images and strengths in the caller's exact order.
+ *
+ * @param {EngineGenerationRequest} generation - Resolved generation.
+ * @return {NativeControlNet} Single-control scalars or ordered named guides.
+ */
+const toNativeControlNet = (
+  generation: EngineGenerationRequest,
+): NativeControlNet => {
+  const job: JobCreateRequest = generation.job;
+  const controls: JobControlNets | undefined = job.controlNets;
+  if (Predicate.isUndefined(controls)) {
+    return {
+      ...nativeField(
+        "control_image",
+        resolveImage(generation, job.controlNet?.image),
+      ),
+      ...nativeField("control_strength", job.controlNet?.strength),
+    };
+  }
+  const guides: readonly StableDiffusionControlGuide[] = controls.flatMap(
+    (guide: JobControlNetSelection): readonly StableDiffusionControlGuide[] => {
+      const image: string | undefined = resolveImage(generation, guide.image);
+      return Predicate.isNotUndefined(image)
+        ? [
+            {
+              image,
+              model: guide.model,
+              ...(Predicate.isUndefined(guide.promptPriority)
+                ? {}
+                : { prompt_priority: guide.promptPriority }),
+              strength: guide.strength,
+            },
+          ]
+        : [];
+    },
+  );
+  return { controls: guides };
+};
+
 /**
  * Maps the conditioning modifiers that combine with any mode.
  *
@@ -175,11 +225,7 @@ const toNativeModifiers = (
       }),
   );
   return {
-    ...nativeField(
-      "control_image",
-      resolveImage(generation, job.controlNet?.image),
-    ),
-    ...nativeField("control_strength", job.controlNet?.strength),
+    ...toNativeControlNet(generation),
     ...nativeField(
       "ip_adapter_image",
       resolveImage(generation, job.ipAdapter?.image),
@@ -199,7 +245,7 @@ const toNativeModifiers = (
 const toStableDiffusionImageGenerationRequest = (
   generation: EngineGenerationRequest,
 ): StableDiffusionImageGenerationRequest => {
-  const { job } = generation;
+  const job: JobCreateRequest = generation.job;
   return {
     ...nativeField("clip_skip", job.clipSkip),
     ...toNativeConditioning(generation),

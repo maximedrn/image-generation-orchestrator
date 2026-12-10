@@ -69,7 +69,11 @@ const fetchRemoteJob = (
     const result: RemotePollResult = yield* Effect.either(
       current.cancelRequested
         ? dependencies.gateway.cancel(context.engine, context.remoteJobId)
-        : dependencies.gateway.poll(context.engine, context.remoteJobId),
+        : dependencies.gateway.poll(
+            context.engine,
+            context.remoteJobId,
+            current.request,
+          ),
     );
     return Option.some(result);
   });

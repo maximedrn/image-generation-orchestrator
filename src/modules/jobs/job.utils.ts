@@ -4,6 +4,7 @@ import {
   JobStatus,
 } from "@app/modules/jobs/job.constants";
 import type {
+  JobControlNetSelection,
   JobCreateRequest,
   JobHires,
   JobImageReference,
@@ -104,6 +105,9 @@ const referencedImageIds = (request: JobCreateRequest): readonly string[] => {
       : undefined,
     request.mode === JobMode.inpaint ? request.mask : undefined,
     request.controlNet?.image,
+    ...(request.controlNets ?? []).map(
+      (control: JobControlNetSelection): JobImageReference => control.image,
+    ),
     request.ipAdapter?.image,
     ...(request.referenceImages ?? []),
   ];

@@ -22,6 +22,7 @@ const HttpSegment = {
   docs: "docs",
   engines: "engines",
   events: "events",
+  guides: "guides",
   health: "health",
   images: "images",
   jobs: "jobs",
@@ -111,6 +112,12 @@ const HttpServerTimeout = {
   requestMs: 30_000,
 } as const;
 
+/** Guide inference deadline and time to return the response to the caller. */
+const ImageGuideTimeout = {
+  engineMs: 90_000,
+  socketMs: 95_000,
+} as const;
+
 /** Structured application logging defaults. */
 const HttpLog = {
   level: "info",
@@ -141,4 +148,5 @@ export {
   HttpRoute,
   HttpSegment,
   HttpServerTimeout,
+  ImageGuideTimeout,
 };

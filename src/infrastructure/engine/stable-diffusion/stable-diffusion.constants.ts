@@ -4,6 +4,7 @@ import { LifecycleState } from "@app/core/lifecycle/lifecycle.constants";
 const StableDiffusionEndpoint = {
   capabilities: "/sdcpp/v1/capabilities",
   imageGeneration: "/sdcpp/v1/img_gen",
+  imageGuides: "/sdcpp/v1/image_guides",
   jobs: "/sdcpp/v1/jobs",
 } as const;
 
@@ -25,6 +26,7 @@ const StableDiffusionJobKind = {
  */
 const StableDiffusionFeature = {
   controlImage: "control_image",
+  controlImages: "control_images",
   hires: "hires",
   initImage: "init_image",
   ipAdapterImage: "ip_adapter_image",
@@ -60,6 +62,7 @@ const StableDiffusionHttp = {
 const StableDiffusionMessage = {
   busy: "engine cannot honour the request yet",
   jobNotFound: "engine no longer knows this remote job",
+  missingControlImages: "could not resolve every ControlNet image",
   rejected: "engine rejected request with HTTP",
   requestFailed: "engine request failed",
   schemaViolation: "engine response violates the expected schema",

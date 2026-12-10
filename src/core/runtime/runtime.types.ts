@@ -13,6 +13,7 @@ import type { Notifier } from "@app/infrastructure/notifier/notifier.service";
 import type { InputStorage } from "@app/infrastructure/storage/input-storage.service";
 import type { ResultStorage } from "@app/infrastructure/storage/storage.service";
 import type { ImageService } from "@app/modules/images/image.service";
+import type { ImageGuideService } from "@app/modules/images/image-guide.service";
 import type { JobService } from "@app/modules/jobs/job.service";
 import type { ModelService } from "@app/modules/models/model.service";
 import type { Layer, ManagedRuntime } from "effect";
@@ -25,6 +26,7 @@ type AppContext =
   | EngineCatalog
   | EngineGateway
   | EnginePool
+  | ImageGuideService
   | ImageService
   | InputRepository
   | InputStorage

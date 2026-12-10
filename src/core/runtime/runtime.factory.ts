@@ -19,6 +19,7 @@ import { Notifier } from "@app/infrastructure/notifier/notifier.service";
 import { InputStorage } from "@app/infrastructure/storage/input-storage.service";
 import { ResultStorage } from "@app/infrastructure/storage/storage.service";
 import { ImageService } from "@app/modules/images/image.service";
+import { ImageGuideService } from "@app/modules/images/image-guide.service";
 import { JobService } from "@app/modules/jobs/job.service";
 import { ModelService } from "@app/modules/models/model.service";
 import { FetchHttpClient, type HttpClient } from "@effect/platform";
@@ -141,9 +142,10 @@ const createAppLayer = (
     Layer.provide(foundation),
   );
   const services: Layer.Layer<
-    Dispatcher | ImageService | JobService | Notifier
+    Dispatcher | ImageGuideService | ImageService | JobService | Notifier
   > = Layer.mergeAll(
     Dispatcher.Default,
+    ImageGuideService.Default,
     ImageService.Default,
     JobService.Default,
     Notifier.Default,

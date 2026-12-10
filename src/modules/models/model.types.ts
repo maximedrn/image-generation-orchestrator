@@ -15,6 +15,7 @@ interface ModelLora {
  */
 interface ModelView {
   readonly available: boolean;
+  readonly controlNetModels: readonly string[];
   readonly features: readonly ModelFeatureValue[];
   readonly id: string;
   readonly loras: readonly ModelLora[];

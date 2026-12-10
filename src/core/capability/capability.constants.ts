@@ -13,6 +13,7 @@ const CapabilityWord = {
   inpaint: "inpaint",
   ipAdapter: "ip-adapter",
   lora: "lora",
+  multiControlNet: "multi-control-net",
   referenceImages: "reference-images",
   textToImage: "text-to-image",
 } as const;

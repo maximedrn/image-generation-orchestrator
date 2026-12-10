@@ -14,6 +14,7 @@ import type {
   EngineSubmission,
   EngineView,
 } from "@app/infrastructure/engine/engine.types";
+import type { JobCreateRequest } from "@app/modules/jobs/job.types";
 import type { Effect, Option } from "effect";
 
 /** Typed errors produced by a concrete engine network adapter. */
@@ -39,6 +40,7 @@ interface EngineGatewayShape {
   readonly poll: (
     engine: EngineConfig,
     remoteJobId: string,
+    request?: JobCreateRequest,
   ) => Effect.Effect<EngineJob, EngineGatewayError>;
   /** Hands one generation to the engine and returns its remote identifier. */
   readonly submit: (

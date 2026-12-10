@@ -4,18 +4,23 @@ import {
 } from "@app/core/errors/error.types";
 import { JobMessage } from "@app/modules/jobs/job.constants";
 import type {
+  JobControlNetSelection,
   JobCreateRequest,
   JobLoraSelection,
 } from "@app/modules/jobs/job.types";
 import type { ModelLora, ModelView } from "@app/modules/models/model.types";
-import { Effect, Option } from "effect";
+import { Effect, Array as EffectArray, Option, Predicate } from "effect";
 
 /** One named selection checked against what the model publishes. */
 interface NamedSelection {
   readonly available: readonly string[];
   readonly message: string;
   readonly requested: readonly string[];
+  readonly requirePublished?: boolean;
 }
+
+/** A requested selection had no catalog or was absent from it. */
+type SelectionError = EngineUnavailableError | InvalidRequestError;
 
 /**
  * Wraps an optional name so every selection is a list of the same shape.
@@ -40,6 +45,14 @@ const namedSelections = (
   request: JobCreateRequest,
   model: ModelView,
 ): readonly NamedSelection[] => [
+  {
+    available: model.controlNetModels,
+    message: JobMessage.unknownControlNet,
+    requested: (request.controlNets ?? []).map(
+      (guide: JobControlNetSelection): string => guide.model,
+    ),
+    requirePublished: true,
+  },
   {
     available: model.loras.map((lora: ModelLora): string => lora.name),
     message: JobMessage.unknownLora,
@@ -67,19 +80,19 @@ const namedSelections = (
 /**
  * Reports the requested names a model does not publish.
  *
- * An empty published list means the engine reports nothing for that dimension,
- * which is not the same as reporting an empty one. The platform has no list to
- * check against, so it defers to the engine rather than inventing a rejection.
+ * An empty list defers to the engine for legacy selectors. Named ControlNets
+ * always require an advertised registry entry.
  *
  * @param {NamedSelection} selection - Requested names and the published list.
- * @returns {readonly string[]} Names that cannot be honoured.
+ * @return {readonly string[]} Names that cannot be honoured.
  */
 const unknownNames = (selection: NamedSelection): readonly string[] =>
-  selection.available.length === 0
-    ? []
-    : selection.requested.filter(
+  EffectArray.isNonEmptyReadonlyArray(selection.available) ||
+  selection.requirePublished
+    ? selection.requested.filter(
         (name: string): boolean => !selection.available.includes(name),
-      );
+      )
+    : [];
 
 /**
  * Validates every name a request selects against the model catalog.
@@ -119,5 +132,36 @@ const validateSelections = (
     : Effect.fail(new InvalidRequestError({ message: rejected.join("; ") }));
 };
 
+/**
+ * Finds the requested model and validates its selectable names.
+ *
+ * @param {JobCreateRequest} request - Schema-valid request.
+ * @param {readonly ModelView[]} models - Current public catalog.
+ * @return {Effect.Effect<void, SelectionError>} Validation result.
+ */
+const validateCatalogSelections = (
+  request: JobCreateRequest,
+  models: readonly ModelView[],
+): Effect.Effect<void, SelectionError> => {
+  const model: ModelView | undefined = models.find(
+    (candidate: ModelView): boolean => candidate.id === request.model,
+  );
+  if (Predicate.isNotUndefined(model))
+    return validateSelections(request, model);
+  return Predicate.isUndefined(request.controlNets)
+    ? Effect.void
+    : Effect.fail(
+        new EngineUnavailableError({
+          message: JobMessage.capabilitiesUnknown,
+        }),
+      );
+};
+
 export type { NamedSelection };
-export { namedSelections, selectedName, unknownNames, validateSelections };
+export {
+  namedSelections,
+  selectedName,
+  unknownNames,
+  validateCatalogSelections,
+  validateSelections,
+};

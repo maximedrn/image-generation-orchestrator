@@ -13,8 +13,10 @@ const UploadMediaTypePattern: RegExp = /^image\//u;
 /** Safe caller-facing upload messages. */
 const ImageMessage = {
   empty: "image payload is empty",
+  guideMode: "guides must be all or pose",
   imageBytesExceeded: "image exceeds the configured size limit",
   inputPixelsExceeded: "image exceeds the configured pixel limit",
+  rawBody: "image guides require a raw image body",
   unreadable: "payload is not a readable PNG, JPEG or WebP image",
 } as const;
 

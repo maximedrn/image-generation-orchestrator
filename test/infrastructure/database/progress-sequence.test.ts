@@ -18,6 +18,9 @@ const Databases: DatabaseServiceShape[] = [];
 /** Running-job ceiling wide enough that no case is refused by capacity. */
 const AmpleCapacity: number = 10;
 
+/** Durable ID used throughout the complete progress lifecycle. */
+const MonotonicJob = { id: "sequence-monotonic" } as const;
+
 afterEach((): void => {
   for (const database of Databases.splice(0)) {
     database.client.close();
@@ -152,38 +155,30 @@ describe("durable progress sequence", (): void => {
 
   test("it never goes backwards across a job's whole life", async (): Promise<void> => {
     const repository: JobRepositoryShape = createRepository();
-    await admit(repository, "sequence-monotonic");
+    await admit(repository, MonotonicJob.id);
     const seen: number[] = [];
     await Effect.runPromise(
-      repository.claim(
-        "sequence-monotonic",
-        TestInstant.farFuture,
-        AmpleCapacity,
-      ),
+      repository.claim(MonotonicJob.id, TestInstant.farFuture, AmpleCapacity),
     );
-    seen.push(
-      (await readJob(repository, "sequence-monotonic")).progressSequence,
-    );
+    seen.push((await readJob(repository, MonotonicJob.id)).progressSequence);
     await Effect.runPromise(
-      repository.recordProgress("sequence-monotonic", {
+      repository.recordProgress(MonotonicJob.id, {
         completed: 1,
         total: 2,
       }),
     );
-    seen.push(
-      (await readJob(repository, "sequence-monotonic")).progressSequence,
-    );
+    seen.push((await readJob(repository, MonotonicJob.id)).progressSequence);
     await Effect.runPromise(
       repository.transition({
         changes: {},
         from: JobStatus.running,
-        id: "sequence-monotonic",
+        id: MonotonicJob.id,
         to: JobStatus.succeeded,
       }),
     );
-    seen.push(
-      (await readJob(repository, "sequence-monotonic")).progressSequence,
-    );
+    const finished: Job = await readJob(repository, MonotonicJob.id);
+    seen.push(finished.progressSequence);
     expect(seen).toEqual([1, 2, 3]);
+    expect(finished.progressStep).toBe(finished.progressSteps);
   });
 });

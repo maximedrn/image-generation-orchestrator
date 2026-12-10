@@ -97,6 +97,7 @@ const ModelFeature = {
   inpaint: CapabilityWord.inpaint,
   ipAdapter: CapabilityWord.ipAdapter,
   lora: CapabilityWord.lora,
+  multiControlNet: CapabilityWord.multiControlNet,
   referenceImages: CapabilityWord.referenceImages,
 } as const;
 

@@ -89,6 +89,7 @@ const JobErrorMessage = {
 /** Stable configuration limit identifiers exposed in typed validation errors. */
 const JobLimitName = {
   batch: "maxBatch",
+  controlNetPixels: "maxControlNetPixels",
   cost: "maxJobCost",
   dimensions: "dimensions",
   imageBytes: "maxImageBytes",
@@ -131,6 +132,13 @@ const JobMessage = {
   callbackUrlInvalid: "callbackUrl must be an absolute http or https URL",
   capabilitiesUnknown:
     "no engine serving this model has reported its capabilities yet",
+  controlNetsConflict: "controlNet and controlNets cannot be combined",
+  controlNetsHiresConflict: "controlNets and hires cannot be combined",
+  controlNetsImageBytesExceeded:
+    "total ControlNet guide bytes exceed the configured image byte limit",
+  controlNetsMode: "controlNets requires inpaint mode",
+  controlNetsPixelsExceeded:
+    "total ControlNet guide pixels exceed the configured guide pixel limit",
   costExceeded: "requested generation cost exceeds the configured limit",
   dimensionsExceeded: "requested dimensions exceed",
   generationFailed: "image generation failed",
@@ -149,6 +157,7 @@ const JobMessage = {
   referenceImagesExceeded:
     "requested reference image count exceeds the configured limit",
   stepsExceeded: "requested sampling steps exceed the configured limit",
+  unknownControlNet: "model does not offer ControlNet",
   unknownImage: "unknown image",
   unknownLora: "model does not offer LoRA",
   unknownModel: "unknown model",

@@ -53,6 +53,7 @@ interface CallbacksConfig {
 /** Public request guardrails. */
 interface LimitsConfig {
   readonly maxBatch: number;
+  readonly maxControlNetPixels?: number;
   readonly maxHeight: number;
   readonly maxImageBytes: number;
   readonly maxInputBytes: number;

@@ -230,6 +230,8 @@ const DocsDescription = {
     "Whether an engine serving this alias has reported its capabilities. " +
     "While false the selectable lists are empty and a request naming any of " +
     "them is answered with 503.",
+  modelControlNets:
+    "Registered model IDs accepted by the ordered controlNets list.",
   modelFeatures:
     "Capabilities this alias declares. Requesting anything absent here is " +
     "rejected before the job is queued; text-to-image is always available.",
@@ -242,9 +244,8 @@ const DocsDescription = {
   modelSchedulers: "Sigma schedules a request may select.",
   modelUpscalers: "Upscalers a hires pass may select.",
   progress:
-    "Sampling progress across the whole job, null until an engine reports it. " +
-    "Requires an engine built with the progress patches.",
-  progressCompleted: "Sampling steps finished across every image of the job.",
+    "Sampling progress across the whole job, null until an engine reports it. For multi-pass jobs, per-pass progress is weighted by the requested steps.",
+  progressCompleted: "Sampling steps completed or estimated across the job.",
   progressTotal: "Sampling steps the whole job is expected to run.",
   queuedJobs: "Jobs waiting for an engine.",
   resultUrls: "Result routes, populated once the job succeeds.",

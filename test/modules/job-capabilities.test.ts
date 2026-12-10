@@ -3,12 +3,14 @@ import { ModelFeature } from "@app/core/config/config.constants";
 import type { PlatformConfig } from "@app/core/config/config.types";
 import { ErrorTag } from "@app/core/errors/error.constants";
 import type { DatabaseServiceShape } from "@app/infrastructure/database/database.types";
-import { JobMode } from "@app/modules/jobs/job.constants";
+import { JobMessage, JobMode } from "@app/modules/jobs/job.constants";
 import type { JobServiceError } from "@app/modules/jobs/job.interface";
 import type {
+  InpaintRequest,
   JobCreateRequest,
   JobResponse,
 } from "@app/modules/jobs/job.types";
+import { validateCatalogSelections } from "@app/modules/jobs/job-selection.helpers";
 import type { ModelServiceShape } from "@app/modules/models/model.interface";
 import {
   createModelViewFixture,
@@ -34,6 +36,13 @@ const OpenDatabases: DatabaseServiceShape[] = [];
 const CapabilityConfig: PlatformConfig = createPlatformConfigFixture(
   `${TestTempRoot}/job-capabilities`,
 );
+
+/** Named guide that must be validated against a discovered model catalog. */
+const DepthGuide = {
+  image: { imageId: TestIdentifier.image },
+  model: "depth",
+  strength: 0.4,
+} as const;
 
 /**
  * Submits one request through a service shaped by the scenario.
@@ -203,6 +212,22 @@ describe("declared capability admission", (): void => {
 });
 
 describe("catalog selection admission", (): void => {
+  test("requires a model catalog entry for named ControlNet guides", async (): Promise<void> => {
+    const request: InpaintRequest = {
+      ...JobRequestFixture,
+      controlNets: [DepthGuide],
+      image: { imageId: TestIdentifier.image },
+      mask: { imageId: TestIdentifier.mask },
+      mode: JobMode.inpaint,
+    };
+    await expect(
+      Effect.runPromise(validateCatalogSelections(request, [])),
+    ).rejects.toThrow(JobMessage.capabilitiesUnknown);
+    await expect(
+      Effect.runPromise(validateCatalogSelections(JobRequestFixture, [])),
+    ).resolves.toBeUndefined();
+  });
+
   test("accepts a lora the model publishes", async (): Promise<void> => {
     const outcome: Either.Either<JobResponse, JobServiceError> = await submit(
       {

@@ -1,6 +1,8 @@
 import { JobSchemaLimits } from "@app/modules/jobs/job.constants";
 import type {
   JobControlNet,
+  JobControlNetSelection,
+  JobControlNets,
   JobImageReference,
   JobIpAdapter,
 } from "@app/modules/jobs/job.types";
@@ -32,6 +34,19 @@ const JobControlNetSchema: Schema.Schema<JobControlNet> = Schema.Struct({
   strength: Schema.optionalWith(ConditioningStrengthSchema, { exact: true }),
 });
 
+/** One named ControlNet guide in a simultaneous conditioning request. */
+const JobControlNetSelectionSchema: Schema.Schema<JobControlNetSelection> =
+  Schema.Struct({
+    image: JobImageReferenceSchema,
+    model: Schema.NonEmptyString,
+    promptPriority: Schema.optionalWith(Schema.Boolean, { exact: true }),
+    strength: ConditioningStrengthSchema,
+  });
+
+/** Ordered guides with no fixed number of entries. */
+const JobControlNetsSchema: Schema.Schema<JobControlNets> =
+  Schema.NonEmptyArray(JobControlNetSelectionSchema);
+
 /** Style conditioning through an IP-Adapter the engine loaded at launch. */
 const JobIpAdapterSchema: Schema.Schema<JobIpAdapter> = Schema.Struct({
   image: JobImageReferenceSchema,
@@ -50,6 +65,7 @@ const JobReferenceImagesSchema: Schema.Schema<readonly JobImageReference[]> =
 export {
   ConditioningStrengthSchema,
   JobControlNetSchema,
+  JobControlNetsSchema,
   JobImageReferenceSchema,
   JobIpAdapterSchema,
   JobReferenceImagesSchema,

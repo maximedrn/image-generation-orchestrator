@@ -1,0 +1,348 @@
+From 9e0553f6656a08d50ca9110261c7fbcb70ea0bff Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Maxime=20Dr=C3=A9an?=
+ <91475935+maximedrn@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 18:46:00 +0100
+Subject: [PATCH 3/4] feat(inpaint): guide color and reference appearance
+
+Add optional source color guidance and IP-Adapter Plus image-reference conditioning for masked SD 1.x generation.
+---
+ docs/dgl-builtins.md                   |   4 +-
+ src/api/generation_image.cpp           |  50 +++++++++++
+ src/api/templates/image_predictors.dgl |  13 +++
+ src/dgl/bindings/arguments.cpp         |   3 +
+ src/dgl/bindings/registration.cpp      |   1 +
+ src/dgl/ops/inpaint_color_guide.h      | 111 +++++++++++++++++++++++++
+ src/dgl/ops/sampling.cpp               |  28 +++++++
+ src/dgl/ops/sampling.h                 |   2 +
+ 8 files changed, 210 insertions(+), 2 deletions(-)
+ create mode 100644 src/dgl/ops/inpaint_color_guide.h
+
+diff --git a/docs/dgl-builtins.md b/docs/dgl-builtins.md
+index eed033e1eeb02a447684ca55b61108e21d207917..202754b99ff9c1483a2ae68608a985018aea6f03 100644
+--- a/docs/dgl-builtins.md
++++ b/docs/dgl-builtins.md
+@@ -86,10 +86,10 @@ Optional parameters are marked with `?`. Default values follow `=`. See [DGL syn
+ | `relayvsr::decode` | `flash: vae`, `latent: tensor`, `frames: tensor`, `keyframe_indices: tensor`, `detail?: number = 1` | `tensor` |
+ | `relayvsr::latent_shape` | `dit: denoiser`, `keyframes: tensor` | `tensor` |
+ | `relayvsr::positive_embedding` | `dit: denoiser` | `tensor` |
+-| `sample` | `start: tensor`, `sigmas: tensor`, `predict: predictor`, `rng: rng`, `method?: string = "euler"`, `eta?: number = 1`, `base?: tensor`, `denoise_mask?: tensor`, `mask_input?: bool = false`, `extra_args?: string = ""`, `finish?: bool`, `cache?: dict`, `observer?: sampling_observer` | `tensor` |
++| `sample` | `start: tensor`, `sigmas: tensor`, `predict: predictor`, `rng: rng`, `method?: string = "euler"`, `eta?: number = 1`, `base?: tensor`, `denoise_mask?: tensor`, `mask_input?: bool = false`, `color_guide_mask?: tensor`, `color_guide_strength?: number = 0`, `extra_args?: string = ""`, `finish?: bool`, `cache?: dict`, `observer?: sampling_observer` | `tensor` |
+ | `seedvr2::positive_embedding` | `dit: denoiser` | `tensor` |
+ | `sefi::make_sigmas` | `steps: int`, `alpha?: number = 1`, `delta?: number = 0.1` | `dict`<br>`semantic_sigmas: tensor`<br>`sigmas: tensor` |
+-| `sefi::sample` | `start: tensor`, `sigmas: tensor`, `semantic_sigmas: tensor`, `predict: predictor`, `rng: rng`, `method?: string = "euler"`, `eta?: number = 1`, `base?: tensor`, `denoise_mask?: tensor`, `mask_input?: bool = false`, `extra_args?: string = ""`, `finish?: bool`, `cache?: dict`, `observer?: sampling_observer` | `tensor` |
++| `sefi::sample` | `start: tensor`, `sigmas: tensor`, `semantic_sigmas: tensor`, `predict: predictor`, `rng: rng`, `method?: string = "euler"`, `eta?: number = 1`, `base?: tensor`, `denoise_mask?: tensor`, `mask_input?: bool = false`, `color_guide_mask?: tensor`, `color_guide_strength?: number = 0`, `extra_args?: string = ""`, `finish?: bool`, `cache?: dict`, `observer?: sampling_observer` | `tensor` |
+ | `slg` | `base: predictor`, `positive: predictor`, `skipped: predictor`, `scale: number`, `start_sigma?: number`, `end_sigma?: number`, `start_step_fraction?: number`, `stop_step_fraction?: number` | `predictor` |
+ | `switch_predictor` | `before: predictor`, `after: predictor`, `after_steps: int` | `predictor` |
+ | `t_to_sigma` | `predict: predictor`, `t: number`, `flow_shift?: number = 0`, `latent?: tensor`, `sequence_length?: int` | `number` |
+diff --git a/src/api/generation_image.cpp b/src/api/generation_image.cpp
+index 8692bd27091463cd3232c39713d72386811bcd5b..33383e109cad9b60b728e8cd11bf373e75e5bf56 100644
+--- a/src/api/generation_image.cpp
++++ b/src/api/generation_image.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <filesystem>
+ 
+ #include "core/file_access.h"
+ #include "core/image_geometry.h"
+@@ -146,6 +147,54 @@ namespace sd::api {
+             request.fields["negative_predictor_options"] += ", concat = inpaint_condition";
+         }
+         request.fields["sample_options"] += inpaint ? ", base = base, denoise_mask = denoise_mask" : ", base = base, denoise_mask = mask_latent";
++        if (request.definition.version != VERSION_SD1_INPAINT || !mask)
++            return;
++        float strength = 0.f;
++        for (const auto& [key, value] : parse_key_value_args(request.image.sample_params.extra_sample_args)) {
++            if (key != "inpaint_color_guide")
++                continue;
++            if (!parse_strict_float(value, strength) || !std::isfinite(strength) || strength < 0.f || strength > 1.f)
++                throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "inpaint_color_guide must be between zero and one");
++        }
++        if (strength > 0.f) {
++            request.values["inpaint_color_guide"] = strength;
++            request.fields["sample_options"] += ", color_guide_strength = inpaint_color_guide, color_guide_mask = mask_latent";
++        }
++    }
++
++    static void inpaint_reference_appearance(GenerationTemplate& request) {
++        request.flags["inpaint_reference_appearance"] = false;
++        if (request.definition.version != VERSION_SD1_INPAINT ||
++            !bound_tensor(request.options, "mask_image"))
++            return;
++
++        float strength = 0.f;
++        for (const auto& [key, value] : parse_key_value_args(request.image.sample_params.extra_sample_args)) {
++            if (key == "inpaint_reference_strength" &&
++                (!parse_strict_float(value, strength) || !std::isfinite(strength) || strength < 0.f || strength > 1.f))
++                throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "inpaint_reference_strength must be between zero and one");
++        }
++        if (strength == 0.f)
++            return;
++
++        constexpr char adapter_filename[] = "ip-adapter-plus_sd15.safetensors";
++        const char* vision = request.context.model.config.context.clip_vision_path;
++        if (text(vision).empty())
++            throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "inpaint reference strength requires --clip_vision with CLIP Vision H");
++        const auto adapter = std::filesystem::u8path(vision).parent_path() / adapter_filename;
++
++        request.flags["inpaint_reference_appearance"] = true;
++        request.values["appearance_strength"] = strength;
++        request.values["appearance_vision_path"] = vision;
++        request.values["appearance_adapter_path"] = adapter.generic_u8string();
++        request.fields["appearance_positive_condition"] = request.fields["positive_condition"];
++        request.fields["appearance_negative_condition"] = request.fields["negative_condition"];
++        request.fields["positive_condition"] = "appearance_positive";
++        request.fields["negative_condition"] = "appearance_negative";
++        if (request.flags.at("image_guidance").get<bool>()) {
++            request.fields["appearance_image_only_condition"] = request.fields["image_only_condition"];
++            request.fields["image_only_condition"] = "appearance_image_only";
++        }
+     }
+ 
+     static void image_control_list(GenerationTemplate& request) {
+@@ -327,6 +376,7 @@ namespace sd::api {
+             else
+                 request.fields["negative_predictor_options"] += ", concat = image_unconditional_concat";
+         }
++        inpaint_reference_appearance(request);
+         if (sd_version_is_sefi_image(version)) {
+             request.fields["entry"] = "image_sefi";
+             auto options            = nlohmann::json::object();
+diff --git a/src/api/templates/image_predictors.dgl b/src/api/templates/image_predictors.dgl
+index 9c64ef07e5c98d353c9f806661c033a97e515fda..75e0147d1e9bf7cc4b2216ad7242d1daf0bbd88e 100644
+--- a/src/api/templates/image_predictors.dgl
++++ b/src/api/templates/image_predictors.dgl
+@@ -9,6 +9,19 @@
+ {% if flags.reference_image_guidance %}
+     controlled_unconditional = controlnet::apply(unconditional_text, control_model, {{control_hint}}, strength = control_strength, type = {{control_type}})
+ {% endif %}
++{% endif %}
++{% if flags.inpaint_reference_appearance %}
++    appearance_vision = load_vision_encoder(appearance_vision_path, backend = "cpu", wtype = "f16")
++    appearance_adapter = ip_adapter::load(appearance_adapter_path, family = "sd1")
++    appearance_features = encode_vision(appearance_vision, source, pooled = false, clip_skip = 2)
++    appearance_blank = encode_vision(appearance_vision, source, pooled = false, clip_skip = 2, zero_input = true)
++    appearance_tokens = ip_adapter::project(appearance_adapter, appearance_features)
++    appearance_blank_tokens = ip_adapter::project(appearance_adapter, appearance_blank)
++    appearance_positive = ip_adapter::apply({{appearance_positive_condition}}, appearance_adapter, appearance_tokens, strength = appearance_strength)
++    appearance_negative = ip_adapter::apply({{appearance_negative_condition}}, appearance_adapter, appearance_blank_tokens, strength = appearance_strength)
++{% if flags.image_guidance %}
++    appearance_image_only = ip_adapter::apply({{appearance_image_only_condition}}, appearance_adapter, appearance_tokens, strength = appearance_strength)
++{% endif %}
+ {% endif %}
+     pos = predictor(model, {{positive_condition}}{{predictor_options}})
+     neg = predictor({{negative_model}}, {{negative_condition}}{{negative_predictor_options}})
+diff --git a/src/dgl/bindings/arguments.cpp b/src/dgl/bindings/arguments.cpp
+index 5908d0b470a95675824ad8f6739e1cc5d7b9eae9..33659f1b77dfa18cfbd939657566679eaa20bd54 100644
+--- a/src/dgl/bindings/arguments.cpp
++++ b/src/dgl/bindings/arguments.cpp
+@@ -84,6 +84,9 @@ namespace sd::dgl {
+             options.denoise_mask = &float_tensor(args, "denoise_mask");
+         }
+         options.mask_input = get_bool(args, "mask_input");
++        options.color_guide_strength = float(get_number(args, "color_guide_strength"));
++        if (args.count("color_guide_mask"))
++            options.color_guide_mask = &float_tensor(args, "color_guide_mask");
+         options.extra_args = get_string(args, "extra_args");
+         if (args.count("finish"))
+             options.finish = get_bool(args, "finish");
+diff --git a/src/dgl/bindings/registration.cpp b/src/dgl/bindings/registration.cpp
+index 9948ab656170ad4eb62887f493cafe27ea0127d4..baafee443dd745fdd57591556b12f6a4b822fa56 100644
+--- a/src/dgl/bindings/registration.cpp
++++ b/src/dgl/bindings/registration.cpp
+@@ -658,6 +658,7 @@ namespace sd::dgl {
+             required("start", Kind::Tensor), required("sigmas", Kind::Tensor), required("predict", Kind::Predictor),
+             required("rng", Kind::Rng), choice("method", std::move(sample_methods), "euler"), number("eta", 0, 100, 1),
+             optional("base", Kind::Tensor), optional("denoise_mask", Kind::Tensor), optional("mask_input", Kind::Boolean, false),
++            optional("color_guide_mask", Kind::Tensor), number("color_guide_strength", 0, 1, 0),
+             optional("extra_args", Kind::String, ""),
+             optional("finish", Kind::Boolean),
+             optional("cache", Kind::Dict), optional("observer", Kind::SamplingObserver)};
+diff --git a/src/dgl/ops/inpaint_color_guide.h b/src/dgl/ops/inpaint_color_guide.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..aaf19ae449f82f641939f326b88e41ca4dd2b845
+--- /dev/null
++++ b/src/dgl/ops/inpaint_color_guide.h
+@@ -0,0 +1,111 @@
++#pragma once
++
++#include <algorithm>
++#include <cstddef>
++#include <vector>
++
++namespace sd::dgl::ops {
++    class InpaintColorGuide {
++        static constexpr size_t k_min_context = 8;
++        static constexpr float k_max_context_delta = 0.15f;
++        static constexpr float k_mean_color_weight = 0.35f;
++        static constexpr float k_max_mean_color_delta = 0.14f;
++        static constexpr float k_max_spatial_delta = 0.25f;
++
++        const size_t width_;
++        const size_t height_;
++        const size_t area_;
++        const size_t radius_;
++        const std::vector<float>& reference_;
++        const std::vector<float>& mask_;
++        std::vector<size_t> context_;
++        float covered_ = 0.f;
++
++        template <class Read>
++        void integrate(std::vector<float>& integral, Read read) const {
++            const size_t pitch = width_ + 1;
++            for (size_t y = 0; y < height_; ++y) {
++                float sum = 0.f;
++                for (size_t x = 0; x < width_; ++x) {
++                    sum += read(y * width_ + x);
++                    integral[(y + 1) * pitch + x + 1] = integral[y * pitch + x + 1] + sum;
++                }
++            }
++        }
++
++        float average(const std::vector<float>& integral, size_t x, size_t y) const {
++            const size_t left = x > radius_ ? x - radius_ : 0;
++            const size_t top = y > radius_ ? y - radius_ : 0;
++            const size_t right = std::min(x + radius_ + 1, width_);
++            const size_t bottom = std::min(y + radius_ + 1, height_);
++            const size_t pitch = width_ + 1;
++            const float sum = integral[bottom * pitch + right] - integral[bottom * pitch + left] -
++                              integral[top * pitch + right] + integral[top * pitch + left];
++            return sum / static_cast<float>((right - left) * (bottom - top));
++        }
++
++    public:
++        InpaintColorGuide(size_t width, size_t height,
++                          const std::vector<float>& reference,
++                          const std::vector<float>& mask)
++            : width_(width), height_(height), area_(width * height),
++              radius_(std::max<size_t>(2, std::min(width, height) / 10)),
++              reference_(reference), mask_(mask) {
++            std::vector<float> integral((width_ + 1) * (height_ + 1), 0.f);
++            integrate(integral, [&](size_t i) { return mask_[i]; });
++            for (size_t y = 0; y < height_; ++y) {
++                for (size_t x = 0; x < width_; ++x) {
++                    const size_t i = y * width_ + x;
++                    covered_ += mask_[i];
++                    if (mask_[i] == 0.f && average(integral, x, y) > 0.f)
++                        context_.push_back(i);
++                }
++            }
++        }
++
++        void apply(std::vector<float>& predicted, float strength,
++                   std::vector<float>* unconditional = nullptr) const {
++            if (context_.size() < k_min_context || covered_ == 0.f || strength <= 0.f)
++                return;
++            std::vector<float> integral((width_ + 1) * (height_ + 1), 0.f);
++            std::vector<float> delta(area_);
++            for (size_t offset = 0; offset < predicted.size(); offset += area_) {
++                const auto difference = [&](size_t i) {
++                    return reference_[offset + i] - predicted[offset + i];
++                };
++                float context_delta = 0.f;
++                for (const size_t i : context_)
++                    context_delta += difference(i);
++                context_delta = std::clamp(context_delta / static_cast<float>(context_.size()),
++                                           -k_max_context_delta, k_max_context_delta);
++
++                integrate(integral, difference);
++                float masked_mean = 0.f;
++                for (size_t y = 0; y < height_; ++y) {
++                    for (size_t x = 0; x < width_; ++x) {
++                        const size_t i = y * width_ + x;
++                        if (mask_[i] > 0.f) {
++                            delta[i] = average(integral, x, y);
++                            masked_mean += delta[i] * mask_[i];
++                        }
++                    }
++                }
++                masked_mean /= covered_;
++                // Limit the pull toward the source's dominant color.
++                const float mean_color = std::clamp(masked_mean * k_mean_color_weight,
++                                                    -k_max_mean_color_delta, k_max_mean_color_delta);
++                for (size_t i = 0; i < area_; ++i) {
++                    if (mask_[i] == 0.f)
++                        continue;
++                    const float spatial = std::clamp(delta[i] - masked_mean,
++                                                     -k_max_spatial_delta, k_max_spatial_delta);
++                    const float adjustment = strength * mask_[i] *
++                                             (context_delta + mean_color + spatial);
++                    predicted[offset + i] += adjustment;
++                    if (unconditional)
++                        (*unconditional)[offset + i] += adjustment;
++                }
++            }
++        }
++    };
++}  // namespace sd::dgl::ops
+diff --git a/src/dgl/ops/sampling.cpp b/src/dgl/ops/sampling.cpp
+index c2d41dd043616b8780022cee08a56f5422123349..bee678ae3bd64ab499efb0675f813768b4d1c698 100644
+--- a/src/dgl/ops/sampling.cpp
++++ b/src/dgl/ops/sampling.cpp
+@@ -1,10 +1,12 @@
+ #include "dgl/ops/sampling.h"
+ 
++#include <algorithm>
+ #include <cmath>
+ 
+ #include "core/util.h"
+ #include "dgl/models/dit.h"
+ #include "dgl/models/fwd.h"
++#include "dgl/ops/inpaint_color_guide.h"
+ #include "dgl/ops/predictor.h"
+ #include "dgl/ops/sampling_observer.h"
+ #include "dgl/run_events.h"
+@@ -63,6 +65,22 @@ namespace sd::dgl::ops {
+         const Tensor<float> empty;
+         const auto& mask         = options.denoise_mask ? *options.denoise_mask : empty;
+         const auto& base         = options.denoise_mask ? *options.base : empty;
++        std::optional<InpaintColorGuide> color_guide;
++        if (options.color_guide_strength > 0.f) {
++            const auto& shape = input.shape();
++            if (shape.size() != 4 || shape[2] != 4 || shape[3] != 1 || base.empty() ||
++                !options.color_guide_mask ||
++                options.color_guide_mask->shape() != std::vector<int64_t>{shape[0], shape[1], 1, 1})
++                throw std::runtime_error("color guidance requires a masked SD 1.x image latent");
++            const auto& color_mask = options.color_guide_mask->values();
++            if (!std::all_of(color_mask.begin(), color_mask.end(), [](float value) {
++                    return value >= 0.f && value <= 1.f;
++                }))
++                throw std::runtime_error("color guide mask values must be between zero and one");
++            color_guide.emplace(static_cast<size_t>(shape[0]), static_cast<size_t>(shape[1]),
++                                base.values(), color_mask);
++            LOG_INFO("inpaint color guidance enabled (strength=%.3f)", options.color_guide_strength);
++        }
+         const bool terminal_zero = sigmas.back() == 0.f;
+         SamplingObservation observation({model, events, static_cast<int>(sigmas.size() - 1), terminal_zero, parameterization}, options.observer);
+         const auto evaluate = [&](const Tensor<float>& x, float sigma, int index) {
+@@ -84,6 +102,16 @@ namespace sd::dgl::ops {
+             const auto observed_step = observation.step(sigma, step);
+             observation.before_prediction(observed_step, x);
+             auto prediction = prediction_run.evaluate(x, sigma, step);
++            if (color_guide) {
++                const float progress = static_cast<float>(step.index) /
++                                       static_cast<float>(sigmas.size() - 1);
++                const float fade = std::clamp(std::min((progress - 0.1f) / 0.2f,
++                                                       (1.f - progress) / 0.2f), 0.f, 1.f);
++                auto* unconditional = prediction.pred_uncond.empty() ? nullptr
++                                                                    : &prediction.pred_uncond.values();
++                color_guide->apply(prediction.pred.values(), fade * options.color_guide_strength,
++                                   unconditional);
++            }
+             step.blend_mask(prediction.pred);
+             observation.after_prediction(observed_step, x, prediction);
+             return prediction;
+diff --git a/src/dgl/ops/sampling.h b/src/dgl/ops/sampling.h
+index 9cf837ddb09af17b1532245310dab7f61f2a19c3..6be70de28cd8699f39b091bcf0a33b09fd572609 100644
+--- a/src/dgl/ops/sampling.h
++++ b/src/dgl/ops/sampling.h
+@@ -28,6 +28,8 @@ namespace sd::dgl {
+             float eta                             = 1.f;
+             const sd::Tensor<float>* base         = nullptr;
+             const sd::Tensor<float>* denoise_mask = nullptr;
++            const sd::Tensor<float>* color_guide_mask = nullptr;
++            float color_guide_strength = 0.f;
+             bool mask_input                       = false;
+             std::string extra_args;
+             std::optional<bool> finish;

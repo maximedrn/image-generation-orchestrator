@@ -19,9 +19,11 @@ Built with **NestJS + Fastify**, **Effect**, **Drizzle + SQLite**, and **Bun**. 
   - [API](#api)
     - [List available models](#list-available-models)
     - [Upload an input image](#upload-an-input-image)
+    - [Generate image guides](#generate-image-guides)
     - [Create a generation job](#create-a-generation-job)
     - [Get job state and results](#get-job-state-and-results)
     - [Cancel a job](#cancel-a-job)
+    - [Follow job progress](#follow-job-progress)
     - [Get a generated image](#get-a-generated-image)
     - [Get engine states](#get-engine-states)
     - [Get platform metrics](#get-platform-metrics)
@@ -127,7 +129,8 @@ bun run dev
 
 ## API
 
-Job and engine routes and `/health/ready` require the platform bearer key.
+Job, image, model, engine, and metrics routes require the platform bearer key.
+The readiness probe at `/health/ready` also requires the key.
 Keep that key with trusted callers. Job access is shared by its holders.
 The liveness probe and API documentation are public.
 
@@ -149,6 +152,7 @@ Authorization: Bearer ${PLATFORM_API_KEY}
 | -------- | ----------------------------- | ------------------------- |
 | `GET`    | `/v1/models`                  | List available models     |
 | `POST`   | `/v1/images`                  | Upload an input image     |
+| `POST`   | `/v1/images/guides`           | Generate image guides     |
 | `POST`   | `/v1/jobs`                    | Create a generation job   |
 | `GET`    | `/v1/jobs/:id`                | Get job state and results |
 | `DELETE` | `/v1/jobs/:id`                | Cancel a job              |
@@ -161,10 +165,10 @@ Authorization: Bearer ${PLATFORM_API_KEY}
 
 The machine-readable contract is served by the platform itself:
 
-| Route              | Description          |
-| ------------------ | -------------------- |
-| `/v1/docs`         | Swagger UI reference |
-| `/v1/openapi.json` | OpenAPI 3.1 document |
+| Method | Route              | Description          |
+| ------ | ------------------ | -------------------- |
+| `GET`  | `/v1/docs`         | Swagger UI reference |
+| `GET`  | `/v1/openapi.json` | OpenAPI 3.1 document |
 
 Both are unauthenticated: a specification a client cannot read without already
 holding a key is of no use to the tooling that consumes it.
@@ -233,6 +237,18 @@ curl -X POST http://localhost:3000/v1/images \
 ```
 
 An upload outlives the jobs that use it and is collected once it is older than `storage.inputRetentionHours` and no unfinished job still references it. `400` on an unreadable payload or one past `maxImageBytes` or `maxInputPixels`.
+
+### Generate image guides
+
+Send a raw PNG, JPEG, or WebP image within the [upload limits](#upload-an-input-image).
+Use `guides=all` for pose, soft edges, and depth, or `guides=pose` for pose alone.
+
+```bash
+curl -X POST 'http://localhost:3000/v1/images/guides?guides=all' \
+    -H "authorization: Bearer ${PLATFORM_API_KEY}" \
+    -H "content-type: image/png" \
+    --data-binary @init.png
+```
 
 ### Create a generation job
 
@@ -317,7 +333,7 @@ A request combining img2img, ControlNet, a LoRA and a hires pass is the same rou
 
 ### Get job state and results
 
-Poll this route to follow the job. `resultUrls` fills once the status reaches `succeeded`; `progress` counts sampling steps across the whole job and stays `null` unless the engine reports them.
+Poll this route to follow the job. `resultUrls` fills once the status reaches `succeeded`; `progress` uses the engine's sampling telemetry and stays `null` until sampling begins. For batches and hires, the platform weights each pass by its requested steps to estimate progress across the whole job.
 
 ```bash
 curl http://localhost:3000/v1/jobs/9f1ddf57-fa12-42d8-9bd1-9e6e497c84e1 \
@@ -520,7 +536,3 @@ bun run dev
 | `bun run docs`              | Generate the code reference |
 | `bun run docs:serve`        | Serve the code reference    |
 | `bun run database:generate` | Generate Drizzle migrations |
-
-`bun run lint:check` runs Biome and the compiler-backed policy checks. Install ripgrep (`rg`) to run these checks locally.
-The policy baseline tracks inherited diagnostics, which can be reviewed in
-full with `bun run lint:policy`.

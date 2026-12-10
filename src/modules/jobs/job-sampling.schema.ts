@@ -11,6 +11,7 @@ import type {
 } from "@app/modules/jobs/job.types";
 import {
   JobControlNetSchema,
+  JobControlNetsSchema,
   JobIpAdapterSchema,
   JobReferenceImagesSchema,
 } from "@app/modules/jobs/job-conditioning.schema";
@@ -114,6 +115,7 @@ const JobCommonFields = {
     { exact: true },
   ),
   controlNet: Schema.optionalWith(JobControlNetSchema, { exact: true }),
+  controlNets: Schema.optionalWith(JobControlNetsSchema, { exact: true }),
   count: Schema.Int.pipe(
     Schema.between(JobSchemaLimits.countMin, JobSchemaLimits.countMax),
   ),

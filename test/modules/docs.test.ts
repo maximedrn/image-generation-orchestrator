@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { CoreModule } from "@app/core/core.module";
-import { HttpHeader, HttpRoute } from "@app/core/http/http.constants";
+import {
+  HttpHeader,
+  HttpPathSeparator,
+  HttpRoute,
+  HttpSegment,
+} from "@app/core/http/http.constants";
 import { DocsMediaType, DocsUi } from "@app/modules/docs/docs.constants";
 import { DocsController } from "@app/modules/docs/docs.controller";
 import { OpenApiDocumentation } from "@app/modules/docs/docs.document";
@@ -27,10 +32,11 @@ import type { LightMyRequestResponse } from "fastify";
 /** Applications opened by the running test. */
 const OpenApps: { app: NestFastifyApplication; harness: RuntimeHarness }[] = [];
 
-/** Absolute paths of the documentation routes themselves. */
-const DocsRoutes: readonly string[] = [
+/** Absolute paths intentionally omitted from the public documentation. */
+const UnpublishedRoutes: readonly string[] = [
   `/${HttpRoute.docs}`,
   `/${HttpRoute.openapi}`,
+  `${HttpPathSeparator}${HttpRoute.imageCollection}${HttpPathSeparator}${HttpSegment.guides}`,
 ];
 
 /** Methods a documented operation can use. */
@@ -132,14 +138,16 @@ afterEach(async (): Promise<void> => {
 });
 
 describe("openapi document", (): void => {
-  test("describes exactly the routes the application registers", async (): Promise<void> => {
+  test("describes exactly the public routes the application registers", async (): Promise<void> => {
     const booted: { app: NestFastifyApplication; routes: Set<string> } =
       await bootAllModules();
     const registered: readonly string[] = [...booted.routes]
       .map(toTemplate)
       .filter(
         (route: string): boolean =>
-          !DocsRoutes.some((docs: string): boolean => route.endsWith(docs)),
+          !UnpublishedRoutes.some((docs: string): boolean =>
+            route.endsWith(docs),
+          ),
       )
       .sort(byRoute);
     const documented: readonly string[] = [

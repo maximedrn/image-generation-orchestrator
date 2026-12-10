@@ -138,6 +138,7 @@ const CallbacksSchema = Schema.Struct({
 /** Public request guardrails section. */
 const LimitsSchema = Schema.Struct({
   maxBatch: PositiveInteger,
+  maxControlNetPixels: Schema.optionalWith(PositiveInteger, { exact: true }),
   maxHeight: PositiveInteger,
   maxImageBytes: PositiveInteger,
   maxInputBytes: PositiveInteger,
@@ -163,6 +164,7 @@ const ModelSchema = Schema.Struct({
         ModelFeature.inpaint,
         ModelFeature.ipAdapter,
         ModelFeature.lora,
+        ModelFeature.multiControlNet,
         ModelFeature.referenceImages,
       ),
     ),

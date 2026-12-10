@@ -8,20 +8,27 @@ import type {
   InvalidRequestError,
   LimitExceededError,
 } from "@app/core/errors/error.types";
+import type { InputImage } from "@app/modules/images/image.types";
 import {
   JobLimitName,
+  JobMode,
   JobPublicErrorCode,
   JobStatus,
 } from "@app/modules/jobs/job.constants";
 import { validateJobLimits } from "@app/modules/jobs/job.helpers";
 import { toJobResponse } from "@app/modules/jobs/job.service";
 import type {
+  InpaintRequest,
   Job,
   JobCommonRequest,
   JobResponse,
   JobResult,
 } from "@app/modules/jobs/job.types";
+import { referencedImageIds } from "@app/modules/jobs/job.utils";
+import { validateImages } from "@app/modules/jobs/job-image.helpers";
+import { createMemoryInputRepository } from "@test/fixtures/input.fixture";
 import {
+  createInputImageFixture,
   createJobFixture,
   createPlatformConfigFixture,
   JobRequestFixture,
@@ -41,6 +48,22 @@ const SampleJobId: string = "job-1";
 const LimitsConfig: PlatformConfig = createPlatformConfigFixture(
   `${TestTempRoot}/job-limits`,
 );
+
+/** Input dimensions and guide budget for a three-ControlNet request. */
+const GuideFixture = {
+  budget: 12_582_912,
+  height: 2022,
+  maskId: "mask",
+  sourceId: "input",
+  width: 1280,
+} as const;
+
+/** The same guide can appear multiple times and counts for each entry. */
+const SharedGuide = {
+  image: { imageId: "guide" },
+  model: "depth",
+  strength: 0.45,
+} as const;
 
 /**
  * Validates one request and materializes the typed guardrail failure.
@@ -73,6 +96,35 @@ const rejectedLimit = (
 };
 
 describe("job admission guardrails", (): void => {
+  test("permits three full-sized guides under a separate pixel budget", async (): Promise<void> => {
+    const request: InpaintRequest = {
+      ...JobRequestFixture,
+      controlNets: [SharedGuide, SharedGuide, SharedGuide],
+      image: { imageId: GuideFixture.sourceId },
+      mask: { imageId: GuideFixture.maskId },
+      mode: JobMode.inpaint,
+    };
+    const images: InputImage[] = referencedImageIds(request).map(
+      (id: string): InputImage => ({
+        ...createInputImageFixture(id),
+        height: GuideFixture.height,
+        width: GuideFixture.width,
+      }),
+    );
+    await expect(
+      Effect.runPromise(
+        validateImages(
+          createMemoryInputRepository(images).repository,
+          request,
+          {
+            ...LimitsConfig.limits,
+            maxControlNetPixels: GuideFixture.budget,
+          },
+        ),
+      ),
+    ).resolves.toBeInstanceOf(Map);
+  });
+
   test("accepts the reference request unchanged", async (): Promise<void> => {
     expect(rejectedLimit(await validate({}))).toBe("accepted");
   });

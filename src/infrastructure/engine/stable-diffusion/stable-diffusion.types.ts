@@ -38,6 +38,14 @@ interface StableDiffusionHires {
   readonly upscaler?: string;
 }
 
+/** One named native ControlNet guide. */
+interface StableDiffusionControlGuide {
+  readonly image: string;
+  readonly model: string;
+  readonly prompt_priority?: boolean;
+  readonly strength: number;
+}
+
 /**
  * Native stable-diffusion.cpp image generation request used by the adapter.
  *
@@ -49,6 +57,7 @@ interface StableDiffusionImageGenerationRequest {
   readonly clip_skip?: number;
   readonly control_image?: string;
   readonly control_strength?: number;
+  readonly controls?: readonly StableDiffusionControlGuide[];
   readonly height: number;
   readonly hires?: StableDiffusionHires;
   readonly init_image?: string;
@@ -85,6 +94,7 @@ interface StableDiffusionUpscaler {
  * the platform publishes nothing selectable for it.
  */
 interface StableDiffusionCapabilities {
+  readonly control_net_models?: readonly string[];
   // Keyed by native flag name, valued by whether this build was launched with
   // it -- not an array of the enabled names. Confirmed against a real engine:
   // the same object also carries flags this adapter has no mapping for
@@ -128,6 +138,15 @@ interface StableDiffusionJobError {
   readonly message: string;
 }
 
+/** Native telemetry for the current stage and most recent sampling pass. */
+interface StableDiffusionJobProgress {
+  readonly completed: number | null;
+  readonly pass: number;
+  readonly stage: string;
+  readonly total: number | null;
+  readonly unit: string | null;
+}
+
 /** Native asynchronous stable-diffusion.cpp job representation. */
 interface StableDiffusionJob {
   readonly completed: number | null;
@@ -135,6 +154,7 @@ interface StableDiffusionJob {
   readonly error: StableDiffusionJobError | null;
   readonly id: string;
   readonly kind: StableDiffusionJobKindValue;
+  readonly progress?: StableDiffusionJobProgress;
   readonly progress_step?: number;
   readonly progress_steps?: number;
   readonly queue_position: number;
@@ -170,6 +190,12 @@ const StableDiffusionUpscalerSchema: Schema.Schema<StableDiffusionUpscaler> =
 /** Explicit schema for the native capability subset required by readiness. */
 const StableDiffusionCapabilitiesSchema: Schema.Schema<StableDiffusionCapabilities> =
   Schema.Struct({
+    control_net_models: Schema.optionalWith(
+      Schema.Array(Schema.NonEmptyString),
+      {
+        exact: true,
+      },
+    ),
     features_by_mode: Schema.optionalWith(
       Schema.Record({
         key: Schema.String,
@@ -242,6 +268,16 @@ const StableDiffusionJobSchema: Schema.Schema<StableDiffusionJob> =
     error: Schema.NullOr(StableDiffusionJobErrorSchema),
     id: Schema.NonEmptyString,
     kind: Schema.Literal(StableDiffusionJobKind.imageGeneration),
+    progress: Schema.optionalWith(
+      Schema.Struct({
+        completed: Schema.NullOr(Schema.NonNegativeInt),
+        pass: Schema.NonNegativeInt,
+        stage: Schema.String,
+        total: Schema.NullOr(Schema.NonNegativeInt),
+        unit: Schema.NullOr(Schema.String),
+      }),
+      { exact: true },
+    ),
     progress_step: Schema.optionalWith(Schema.NonNegativeInt, { exact: true }),
     progress_steps: Schema.optionalWith(Schema.NonNegativeInt, { exact: true }),
     queue_position: Schema.NonNegativeInt,
@@ -258,6 +294,7 @@ const StableDiffusionJobSchema: Schema.Schema<StableDiffusionJob> =
 
 export type {
   StableDiffusionCapabilities,
+  StableDiffusionControlGuide,
   StableDiffusionGuidance,
   StableDiffusionHires,
   StableDiffusionHttpMethod,
@@ -267,6 +304,7 @@ export type {
   StableDiffusionJob,
   StableDiffusionJobError,
   StableDiffusionJobKindValue,
+  StableDiffusionJobProgress,
   StableDiffusionJobStatusValue,
   StableDiffusionJobSubmission,
   StableDiffusionLora,
