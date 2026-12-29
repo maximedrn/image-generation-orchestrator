@@ -4,7 +4,7 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "noEmit": true,
-    "paths": { "#policy/*": ["./*.ts"] },
+    "paths": { "#policy/*": ["./src/*.ts"] },
     "skipLibCheck": true,
     "target": "ES2022",
     "types": ["bun"]

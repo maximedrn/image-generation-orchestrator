@@ -3,6 +3,7 @@ version: "0.2"
 language: en
 ignorePaths:
   - bun.lock
+  - config/config.yaml
   - config/docker/patches # upstream C++ diffs, not our prose
   - coverage
   - data
@@ -27,12 +28,14 @@ words:
   - bunx
   - containerised
   - CONTROLNET
+  - controlnets
   - embd
   - esac
   - cooldown
   - cuda
   - DCMAKE
   - denoising
+  - dids
   - DGGML
   - dpmpp
   - effectful
@@ -65,7 +68,9 @@ words:
   - materialises
   - maximedrn
   - libgcc
+  - libdxcore
   - libgomp
+  - librocdxg
   - libspirv
   - libstdc
   - libvulkan
@@ -82,9 +87,12 @@ words:
   - pids
   - Qwik
   - realesrgan
+  - reconnectable
   - rocm
+  - rocdxg
   - safetensors
   - SDCPP
+  - sdxl
   - sigmas
   - softedge
   - SPIR

@@ -1,0 +1,111 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "linter": {
+    "domains": {
+      "project": "all",
+      "test": "all",
+      "types": "all"
+    },
+    "enabled": true,
+    "rules": {
+      "a11y": "error",
+      "complexity": {
+        "noExcessiveLinesPerFunction": {
+          "level": "error",
+          "options": {
+            "maxLines": 60,
+            "skipBlankLines": true,
+            "skipIifes": false
+          }
+        },
+        "useMaxParams": {
+          "level": "error",
+          "options": {
+            "max": 6
+          }
+        }
+      },
+      "correctness": {
+        "noNodejsModules": "error",
+        "noUndeclaredDependencies": "off",
+        "noUnresolvedImports": "off",
+        "useHookAtTopLevel": "off",
+        "useImportExtensions": "off",
+        "useQwikValidLexicalScope": "off",
+        "useUniqueElementIds": "off"
+      },
+      "nursery": {
+        "noRestrictedDependencies": "off",
+        "useExplicitType": "error"
+      },
+      "performance": {
+        "noNamespaceImport": "off"
+      },
+      "preset": "all",
+      "security": "error",
+      "style": {
+        "noDefaultExport": "error",
+        "noExcessiveClassesPerFile": "off",
+        "noExcessiveLinesPerFile": {
+          "level": "error",
+          "options": {
+            "maxLines": 300,
+            "skipBlankLines": true
+          }
+        },
+        "noInferrableTypes": "off",
+        "noMagicNumbers": "off",
+        "noNestedTernary": "off",
+        "noNonNullAssertion": "error",
+        "noProcessEnv": "error",
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "patterns": [
+              {
+                "group": ["./**", "../**"],
+                "message": "Relative imports are forbidden: use the @app/* or @test/* aliases."
+              }
+            ]
+          }
+        },
+        "noTernary": "off",
+        "useBlockStatements": "off",
+        "useComponentExportOnlyModules": "off",
+        "useConsistentTestIt": {
+          "level": "error",
+          "options": {
+            "function": "test",
+            "withinDescribe": "test"
+          }
+        },
+        "useExportsLast": "error",
+        "useImportType": "off",
+        "useNamingConvention": {
+          "level": "error",
+          "options": {
+            "conventions": [
+              {
+                "formats": ["camelCase", "PascalCase"],
+                "selector": {
+                  "kind": "const"
+                }
+              },
+              {
+                "formats": ["camelCase", "PascalCase"],
+                "selector": {
+                  "kind": "objectLiteralProperty"
+                }
+              }
+            ],
+            "strictCase": false
+          }
+        },
+        "useThisInClassMethods": "off",
+        "useVueMultiWordComponentNames": "off"
+      },
+      "suspicious": "error"
+    }
+  },
+  "root": false
+}
