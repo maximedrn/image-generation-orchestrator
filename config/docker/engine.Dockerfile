@@ -54,7 +54,7 @@ RUN git init --quiet . \
     *SD_CUDA[=:]*|*GGML_CUDA[=:]*) git submodule update --init --depth 1 thirdparty/cutlass ;; \
   esac
 
-# Adds SD 1.x inpainting extensions and the guide endpoint.
+# Adds SD 1.x and SDXL multi-ControlNet inpainting and the guide endpoint.
 COPY config/docker/patches/ /patches/
 RUN set -e; for patch in /patches/*.patch; do git apply --verbose "$patch"; done
 

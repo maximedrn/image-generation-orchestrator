@@ -1,0 +1,44 @@
+diff --git a/src/api/generation_image.cpp b/src/api/generation_image.cpp
+index 41e9eb6932201d2476aa81e507e7330332e701f3..e90da7b7be878a112d27408ea4fa02649663b801 100644
+--- a/src/api/generation_image.cpp
++++ b/src/api/generation_image.cpp
+@@ -201,7 +201,11 @@ namespace sd::api {
+         const auto& image = request.image;
+         const auto& settings = request.context.model.config.context;
+         const auto version = request.definition.version;
+-        if ((version != VERSION_SD1_INPAINT && version != VERSION_SDXL_INPAINT) || image.hires.enabled ||
++        // Standard SDXL uses mask_latent during sampling. Only a dedicated
++        // inpainting checkpoint gets the extra five conditioning channels.
++        const bool supports_masked_controls = version == VERSION_SD1_INPAINT ||
++                                              version == VERSION_SDXL_INPAINT || version == VERSION_SDXL;
++        if (!supports_masked_controls || image.hires.enabled ||
+             !image.init_image.data || !image.mask_image.data)
+             throw dgl::Error(SD_STATUS_UNSUPPORTED, "a control list requires SD 1.x or SDXL inpainting without hires");
+ 
+diff --git a/src/dgl/bindings/predictor.cpp b/src/dgl/bindings/predictor.cpp
+index 2a02b47ee1e1261e976446add107c94ec3fe7721..f66d1441a70f9f95634b8a3e462dda41634a5fa5 100644
+--- a/src/dgl/bindings/predictor.cpp
++++ b/src/dgl/bindings/predictor.cpp
+@@ -89,7 +89,8 @@ namespace sd::dgl {
+         const auto type         = str_to_sd_control_type(get_string(args, "type").c_str());
+         const auto [start, end] = sigma_window(args);
+         const auto prompt_priority = get_bool(args, "prompt_priority");
+-        if (prompt_priority && model->version() != VERSION_SD1_INPAINT && model->version() != VERSION_SDXL_INPAINT)
++        if (prompt_priority && model->version() != VERSION_SD1_INPAINT &&
++            model->version() != VERSION_SDXL_INPAINT && model->version() != VERSION_SDXL)
+             throw std::runtime_error("ControlNet prompt priority requires SD 1.x or SDXL inpainting");
+         model->validate_hint(*hint, type);
+         controls->entries.push_back({std::move(model), std::move(hint), type, float(get_number(args, "strength")), start, end, prompt_priority});
+diff --git a/src/dgl/models/control.cpp b/src/dgl/models/control.cpp
+index b6b41ad89163a2060e5863bddf7dbddb8d7032bd..c36401eb5e1d0268952580095eb896d43fd02b86 100644
+--- a/src/dgl/models/control.cpp
++++ b/src/dgl/models/control.cpp
+@@ -96,7 +96,7 @@ namespace sd::dgl::models {
+         if (!control_result || control_result->empty())
+             throw std::runtime_error("ControlNet did not return residuals");
+         if ((version() == VERSION_SD1_INPAINT && control_result->size() != 13) ||
+-            (version() == VERSION_SDXL_INPAINT && control_result->size() != 10))
++            ((version() == VERSION_SDXL_INPAINT || version() == VERSION_SDXL) && control_result->size() != 10))
+             throw std::runtime_error("ControlNet residual count differs from the inpainting model");
+         return std::move(*control_result);
+     }

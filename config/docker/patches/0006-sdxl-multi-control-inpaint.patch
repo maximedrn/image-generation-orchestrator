@@ -1,0 +1,91 @@
+diff --git a/src/api/generation_image.cpp b/src/api/generation_image.cpp
+index 33383e109cad9b60b728e8cd11bf373e75e5bf56..41e9eb6932201d2476aa81e507e7330332e701f3 100644
+--- a/src/api/generation_image.cpp
++++ b/src/api/generation_image.cpp
+@@ -200,9 +200,10 @@ namespace sd::api {
+     static void image_control_list(GenerationTemplate& request) {
+         const auto& image = request.image;
+         const auto& settings = request.context.model.config.context;
+-        if (request.definition.version != VERSION_SD1_INPAINT || image.hires.enabled ||
++        const auto version = request.definition.version;
++        if ((version != VERSION_SD1_INPAINT && version != VERSION_SDXL_INPAINT) || image.hires.enabled ||
+             !image.init_image.data || !image.mask_image.data)
+-            throw dgl::Error(SD_STATUS_UNSUPPORTED, "a control list requires SD 1.x inpainting without hires");
++            throw dgl::Error(SD_STATUS_UNSUPPORTED, "a control list requires SD 1.x or SDXL inpainting without hires");
+ 
+         const auto maps = bound_tensors(request.options, "control_images");
+         const auto ids  = nlohmann::json::parse(text(image.control_model_ids), nullptr, false);
+diff --git a/src/dgl/bindings/predictor.cpp b/src/dgl/bindings/predictor.cpp
+index 3095b5bf4fe28aabb0e11f99666ee451e3d68819..2a02b47ee1e1261e976446add107c94ec3fe7721 100644
+--- a/src/dgl/bindings/predictor.cpp
++++ b/src/dgl/bindings/predictor.cpp
+@@ -89,8 +89,8 @@ namespace sd::dgl {
+         const auto type         = str_to_sd_control_type(get_string(args, "type").c_str());
+         const auto [start, end] = sigma_window(args);
+         const auto prompt_priority = get_bool(args, "prompt_priority");
+-        if (prompt_priority && model->version() != VERSION_SD1_INPAINT)
+-            throw std::runtime_error("ControlNet prompt priority requires SD 1.x inpainting");
++        if (prompt_priority && model->version() != VERSION_SD1_INPAINT && model->version() != VERSION_SDXL_INPAINT)
++            throw std::runtime_error("ControlNet prompt priority requires SD 1.x or SDXL inpainting");
+         model->validate_hint(*hint, type);
+         controls->entries.push_back({std::move(model), std::move(hint), type, float(get_number(args, "strength")), start, end, prompt_priority});
+         fields.insert_or_assign("controls", Value::object(std::move(controls)));
+diff --git a/src/dgl/models/control.cpp b/src/dgl/models/control.cpp
+index 50ec9633267fd31da75a12da20784bb8a8efa7cf..b6b41ad89163a2060e5863bddf7dbddb8d7032bd 100644
+--- a/src/dgl/models/control.cpp
++++ b/src/dgl/models/control.cpp
+@@ -95,6 +95,9 @@ namespace sd::dgl::models {
+                                                     binding.type);
+         if (!control_result || control_result->empty())
+             throw std::runtime_error("ControlNet did not return residuals");
++        if ((version() == VERSION_SD1_INPAINT && control_result->size() != 13) ||
++            (version() == VERSION_SDXL_INPAINT && control_result->size() != 10))
++            throw std::runtime_error("ControlNet residual count differs from the inpainting model");
+         return std::move(*control_result);
+     }
+ 
+diff --git a/src/dgl/ops/control.cpp b/src/dgl/ops/control.cpp
+index 4899ca97286ae545a2522765a3c78bc747eda9f2..068e5d991c07cb6fed74bc11ade86fe353ab72d4 100644
+--- a/src/dgl/ops/control.cpp
++++ b/src/dgl/ops/control.cpp
+@@ -5,14 +5,13 @@
+ #include "dgl/models/fwd.h"
+ 
+ namespace sd::dgl::ops {
+-    static constexpr size_t sd1_control_residual_count = 13;
+     static constexpr double prompt_priority_decay = 0.825;
+ 
+-    static float residual_strength(const models::ControlBinding& binding, size_t index) {
++    static float residual_strength(const models::ControlBinding& binding, size_t index, size_t count) {
+         if (!binding.prompt_priority)
+             return binding.strength;
+-        // A1111 soft injection weights the 12 input blocks and then the middle block.
+-        return float(binding.strength * std::pow(prompt_priority_decay, double(sd1_control_residual_count - 1 - index)));
++        // The middle block receives full strength after 12 SD 1.x or 9 SDXL input blocks.
++        return float(binding.strength * std::pow(prompt_priority_decay, double(count - 1 - index)));
+     }
+ 
+     models::UNetControls compute_unet_controls(const std::vector<const models::ControlBinding*>& bindings,
+@@ -27,12 +26,10 @@ namespace sd::dgl::ops {
+         models::UNetControls controls;
+         for (const auto* binding : bindings) {
+             auto residuals = binding->model->compute_sample_controls(*binding, input, timesteps, condition);
+-            if (binding->prompt_priority && residuals.size() != sd1_control_residual_count)
+-                throw std::runtime_error("ControlNet prompt priority requires 13 SD 1.x residuals");
+             if (controls.residuals.empty()) {
+                 controls.residuals = std::move(residuals);
+                 for (size_t i = 0; i < controls.residuals.size(); ++i)
+-                    controls.residuals[i] *= residual_strength(*binding, i);
++                    controls.residuals[i] *= residual_strength(*binding, i, controls.residuals.size());
+                 continue;
+             }
+             if (controls.residuals.size() != residuals.size())
+@@ -40,7 +37,7 @@ namespace sd::dgl::ops {
+             for (size_t i = 0; i < controls.residuals.size(); ++i) {
+                 if (controls.residuals[i].shape() != residuals[i].shape())
+                     throw std::runtime_error("ControlNet residual shapes differ");
+-                controls.residuals[i] += residuals[i] * residual_strength(*binding, i);
++                controls.residuals[i] += residuals[i] * residual_strength(*binding, i, residuals.size());
+             }
+         }
+         return controls;

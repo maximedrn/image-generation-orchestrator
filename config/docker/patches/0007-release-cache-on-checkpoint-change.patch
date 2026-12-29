@@ -1,0 +1,19 @@
+diff --git a/examples/server/model_catalog.cpp b/examples/server/model_catalog.cpp
+index 831273d76911bbc3c7afc553825eb2d782027f31..98c9e2f1992101b8beca20e03085d7b79eeb2a7c 100644
+--- a/examples/server/model_catalog.cpp
++++ b/examples/server/model_catalog.cpp
+@@ -828,6 +828,14 @@ bool set_current_model(ServerRuntime& runtime, ServerModelSelection&& selection,
+         error_message = unsupported_generation_mode_error(mode);
+         return false;
+     }
++    // SDXL and its four guides can occupy nearly all of a 20 GiB GPU.
++    // Keep them warm across requests, but release them before switching checkpoints.
++    if (!runtime.ctx_params->model_path.empty() && runtime.ctx_params->model_path != selection.context.model_path) {
++        if (sd_dgl_ctx_unload_models(sd_ctx_get_dgl_ctx(runtime.sd_ctx)) != SD_STATUS_OK) {
++            error_message = sd_dgl_error();
++            return false;
++        }
++    }
+     const auto kind = mode == VID_GEN ? SD_RESULT_VIDEO : SD_RESULT_IMAGE;
+     if (sd_ctx_set_model_options_for_generation(runtime.sd_ctx, selection.options.get(), kind) != SD_STATUS_OK) {
+         error_message = sd_get_last_error();
