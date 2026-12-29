@@ -14,13 +14,18 @@ import { Effect, Either, Layer } from "effect";
 /** Environment variable names driven by these tests. */
 const EnvironmentName = {
   apiKey: TestCaller.apiKeyVariable,
-  modelDigest: "MODEL_SHA256__DEMO",
-  modelUrl: "MODEL__DEMO",
 } as const;
 
 /** Additional receiver configured through the environment overlay. */
 const CallbackEndpoint = {
   receiver: "https://callbacks.example.test/generation",
+} as const;
+
+/** Checkpoint documented in the minimal configuration below. */
+const ConfigCheckpoint = {
+  digest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  file: "checkpoints/demo-model.safetensors",
+  first: 0,
 } as const;
 
 /**
@@ -31,6 +36,14 @@ const CallbackEndpoint = {
  * rejects for the wrong reason.
  */
 const ValidConfigDocument: string = `
+assets:
+  checkpoints:
+    demo-model:
+      file: "${ConfigCheckpoint.file}"
+      url: "https://example.invalid/demo.safetensors"
+      sha256: "${ConfigCheckpoint.digest}"
+  controlnets: {}
+  guides: {}
 server:
   host: "127.0.0.1"
   port: 3000
@@ -100,9 +113,6 @@ const TemporaryPaths: string[] = [];
 const overlayEnvironment = (): Record<string, string> => {
   const environment: Record<string, string> = {};
   environment[EnvironmentName.apiKey] = "overlay-secret";
-  environment[EnvironmentName.modelDigest] = "a".repeat(64);
-  environment[EnvironmentName.modelUrl] =
-    "https://example.invalid/demo.safetensors";
   environment[ConfigEnvironment.callbackUrl] = CallbackEndpoint.receiver;
   return environment;
 };
@@ -157,6 +167,9 @@ describe("live configuration layer", (): void => {
     expect(Either.isRight(loaded)).toBe(true);
     if (Either.isRight(loaded)) {
       expect(loaded.right.modelSource.downloads).toHaveLength(1);
+      expect(
+        loaded.right.modelSource.downloads[ConfigCheckpoint.first]?.name,
+      ).toBe(ConfigCheckpoint.file);
       expect(loaded.right.callbacks.allowedUrls).toEqual([
         CallbackEndpoint.receiver,
       ]);

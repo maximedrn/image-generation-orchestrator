@@ -102,10 +102,14 @@ const TestArtefact = {
   pngMimeType: OutputMimeType.png,
 } as const;
 
+/** Versioned example used to exercise the configuration loader. */
+const TestConfigExample: string = "config/config.example.yaml";
+
 export {
   TestArtefact,
   TestAuthorization,
   TestCaller,
+  TestConfigExample,
   TestFailureMessage,
   TestHttpMethod,
   TestImagePayload,

@@ -1,6 +1,17 @@
-# Structural configuration. Secrets, model URLs and per-deployment overrides
-# (PLATFORM_API_KEY, PLATFORM_PORT, ENGINE_BACKEND, ENGINE_URL, MODEL_*) live
-# in .env and are applied on top of this document at startup.
+# Public configuration. Store credentials in .env or Infisical.
+# The request selects a checkpoint and names the ControlNets it uses.
+assets:
+  checkpoints:
+    example-inpaint:
+      file: checkpoints/example-inpaint.safetensors
+      # Replace this placeholder with the file's SHA-256.
+      sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+      # Add an HTTPS URL if provisioning should download the file.
+  # Register optional weights as controlnets/<id>.safetensors.
+  controlnets: {}
+  # Stage optional native ONNX guide exports under guides/.
+  guides: {}
+
 server:
   host: "0.0.0.0"
   port: 3000
@@ -27,6 +38,7 @@ callbacks:
   # declared unreachable. Long enough to outlast a deploy, short enough that a
   # permanently wrong URL stops being retried the same day.
   maxAttempts: 8
+  # Delay before retrying callback storage after an operational error.
   pollIntervalMs: 500
   # How the outside world reaches this platform, which is not what the listener
   # is bound to. Result URLs in a callback are built from it.
@@ -38,12 +50,11 @@ queue:
   maxAttempts: 3
   maxQueuedJobs: 1000
   maxRunningJobs: 1
+  # Delay before reopening a failed engine stream or retrying queue storage.
   pollIntervalMs: 250
   recoveryIntervalSeconds: 10
 catalog:
-  # How often the cached engine capability catalog is refreshed. Engines start
-  # after the application reports healthy, so the catalog fills in on this
-  # cadence rather than at startup.
+  # Retry delay when an engine is unavailable during catalog initialization.
   refreshSeconds: 30
 limits:
   maxBatch: 4
@@ -61,21 +72,15 @@ limits:
   maxReferenceImages: 4
   maxSteps: 80
   maxWidth: 2048
-# A model alias is one loaded set of weights, not one checkpoint file:
-# sd-server fixes the checkpoint, the ControlNet model, the VAE and the
-# embeddings at launch, so every combination an operator wants to offer is a
-# separate engine process and therefore a separate alias. `features` declares
-# what that engine was launched with; requesting anything it does not list is
-# rejected before the job is queued.
+# Public model identifiers correspond to the checkpoint catalog above.
 models:
-  default:
+  example-inpaint:
     maxHeight: 2048
     maxWidth: 2048
     features:
-      - "image-to-image"
-      - "inpaint"
-      - "lora"
-      - "hires"
+      - image-to-image
+      - inpaint
+
 rateLimit:
   maxRequests: 120
   maxTrackedClients: 10000
@@ -90,23 +95,10 @@ engines:
     provider: "stable-diffusion-cpp"
     backend: "cpu"
     url: "http://engine:8080"
-    models: [ "default" ]
+    models:
+      - example-inpaint
     maxConcurrent: 1
     requestTimeoutSeconds: 30
     circuitBreaker:
       failureThreshold: 3
       cooldownSeconds: 30
-  # A ControlNet alias is a second engine started with --control-net, pointing
-  # at one of the checkpoints in config/models. Declare one entry per
-  # ControlNet you want to offer, each with its own alias above:
-  #
-  # - id: "depth"
-  #   provider: "stable-diffusion-cpp"
-  #   backend: "cpu"
-  #   url: "http://engine-depth:8080"
-  #   models: ["default-depth"]
-  #   maxConcurrent: 1
-  #   requestTimeoutSeconds: 30
-  #   circuitBreaker:
-  #     failureThreshold: 3
-  #     cooldownSeconds: 30

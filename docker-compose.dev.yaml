@@ -1,6 +1,9 @@
 name: image-generation-orchestrator
 
 x-engine-common: &engine-common
+  extends:
+    file: config/docker/engine-runtime.yaml
+    service: engine-runtime
   restart: unless-stopped
   init: true
   stop_grace_period: 30s
@@ -26,23 +29,19 @@ x-engine-common: &engine-common
     start_period: 30s
   volumes:
     - ${MODEL_DIRECTORY:-./models}:/models:ro
+    - ${MODEL_DIRECTORY:-./models}/checkpoints:/catalog/checkpoints:ro
+    - ${MODEL_DIRECTORY:-./models}/controlnets:/catalog/controlnet:ro
   environment:
-    SD_GUIDE_MODEL_DIR: ${SD_GUIDE_MODEL_DIR:-}
-    SD_GUIDE_API_KEY: ${PLATFORM_API_KEY:?set PLATFORM_API_KEY}
+    SD_GUIDE_MODEL_DIR: ${SD_GUIDE_MODEL_DIR:-/models/guides}
+    SD_GUIDE_API_KEY: ${PLATFORM_API_KEY:-}
   networks:
     inference:
       aliases:
         - engine
-  # sd-server exits immediately when the checkpoint is absent, and
-  # `restart: unless-stopped` would turn that into a crash loop. The app owns
-  # model provisioning and only reports live once it is done, so that is the
-  # signal the engines wait on.
+  # The app publishes the engine arguments after validating the asset catalog.
   depends_on:
     app:
       condition: service_healthy
-  # The model path is kept out of ENGINE_ARGS on purpose: it is mandatory, and
-  # overriding a single tuning flag must not be able to drop it.
-  command: -m ${ENGINE_MODEL:-/models/model.safetensors} ${ENGINE_ARGS:---listen-ip 0.0.0.0 --listen-port 8080 --vae-tiling} --cors-origins http://engine:8080
 
 services:
   app:
@@ -58,11 +57,12 @@ services:
     security_opt:
       - no-new-privileges:true
     environment:
-      PLATFORM_API_KEY: ${PLATFORM_API_KEY:?set PLATFORM_API_KEY}
-      PLATFORM_CONFIG: /config/platform.yaml
+      PLATFORM_API_KEY: ${PLATFORM_API_KEY:-}
+      PLATFORM_CONFIG: /config/config.yaml
       ENGINE_BACKEND: ${ENGINE_BACKEND:-cpu}
       ENGINE_URL: ${ENGINE_URL:-http://engine:8080}
       MODEL_DIRECTORY: /models
+      ENGINE_ARGUMENT_FILE: /models/.engine-arguments
     env_file:
       - path: .env
         required: false
@@ -120,7 +120,7 @@ services:
     profiles: [ "rocm" ]
     build:
       <<: *engine-build
-      args:
+      args: &rocm-build-args
         BUILD_IMAGE: rocm/dev-ubuntu-26.04:10.1.0-full
         RUNTIME_IMAGE: rocm/dev-ubuntu-26.04:10.1.0-full
         RUNTIME_PACKAGES: ""
@@ -131,6 +131,20 @@ services:
     group_add:
       - ${VIDEO_GID:-44}
       - ${RENDER_GID:-109}
+
+  engine-rocm-wsl:
+    <<: *engine-common
+    profiles: [ "rocm-wsl" ]
+    extends:
+      file: config/docker/engine-runtime.yaml
+      service: rocm-wsl-runtime
+    build:
+      <<: *engine-build
+      args:
+        <<: *rocm-build-args
+        SD_CMAKE_FLAGS: >-
+          -DSD_HIPBLAS=ON
+          -DCMAKE_HIP_ARCHITECTURES=${WSL_ROCM_ARCH:-gfx1100}
 
   engine-vulkan:
     <<: *engine-common

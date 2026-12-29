@@ -13,6 +13,8 @@ import {
 } from "@app/infrastructure/models/models.constants";
 import { HttpClient, type HttpClientResponse } from "@effect/platform";
 import { FileSystem } from "@effect/platform/FileSystem";
+import { Path } from "@effect/platform/Path";
+import { BunPath } from "@effect/platform-bun";
 import { Effect, Option, Stream } from "effect";
 
 /** Model provisioning port invoked once before the HTTP listener opens. */
@@ -22,14 +24,22 @@ interface ModelDownloaderShape {
 }
 
 /**
+ * Converts an underlying file or network failure to a model download error.
+ *
+ * @param {unknown} cause - Original failure.
+ * @return {ModelDownloadError} Failure qualified by its model.
+ */
+type DownloadErrorMapper = (cause: unknown) => ModelDownloadError;
+
+/**
  * Maps any failure raised while fetching one artefact to the typed channel.
  *
- * @param {ModelDownload} model - Declared artefact being fetched.
+ * @param {Pick<ModelDownload, "name">} model - Declared artefact.
  * @param {string} message - Stable operator-facing context.
- * @returns {(cause: unknown) => ModelDownloadError} Mapping function.
+ * @return {DownloadErrorMapper} Model-specific failure mapper.
  */
 const mapDownloadError =
-  (model: ModelDownload, message: string) =>
+  (model: Pick<ModelDownload, "name">, message: string): DownloadErrorMapper =>
   (cause: unknown): ModelDownloadError =>
     new ModelDownloadError({ cause, message, model: model.name });
 
@@ -108,14 +118,11 @@ const fetchModel = (
 };
 
 /**
- * Fetches one declared artefact unless the target file already exists.
- *
- * The digest is checked once, before the download is published. A file sitting
- * at the target path was therefore already verified when it was written, so
- * presence is treated as proof and startup stays free of a full rehash.
+ * Fetches an absent asset or replaces a file with an outdated digest.
  *
  * @param {HttpClient.HttpClient} client - Effect HTTP client.
  * @param {FileSystem} fileSystem - Effect filesystem adapter.
+ * @param {Path} path - Native path adapter.
  * @param {string} directory - Local model directory.
  * @param {ModelDownload} model - Declared artefact to provision.
  * @returns {Effect.Effect<void, ModelDownloadError>} Idempotent provisioning effect.
@@ -123,21 +130,34 @@ const fetchModel = (
 const provisionModel = (
   client: HttpClient.HttpClient,
   fileSystem: FileSystem,
+  path: Path,
   directory: string,
   model: ModelDownload,
 ): Effect.Effect<void, ModelDownloadError> => {
-  const targetPath: string = `${directory}/${model.name}`;
-  return fileSystem.exists(targetPath).pipe(
-    Effect.mapError(
-      mapDownloadError(model, ModelDownloadMessage.unreadableDirectory),
-    ),
-    Effect.flatMap(
-      (present: boolean): Effect.Effect<void, ModelDownloadError> =>
-        present
-          ? Effect.logInfo(ModelDownloadMessage.skipped, { model: model.name })
-          : fetchModel(client, fileSystem, model, targetPath),
-    ),
-  );
+  const targetPath: string = path.join(directory, model.name);
+  return fileSystem
+    .makeDirectory(path.dirname(targetPath), { recursive: true })
+    .pipe(
+      Effect.zipRight(fileSystem.exists(targetPath)),
+      Effect.mapError(
+        mapDownloadError(model, ModelDownloadMessage.unreadableDirectory),
+      ),
+      Effect.flatMap(
+        (present: boolean): Effect.Effect<void, ModelDownloadError> =>
+          (present && model.verifyExisting
+            ? matchesDigest(fileSystem, model, targetPath)
+            : Effect.succeed(present)
+          ).pipe(
+            Effect.flatMap((matches: boolean) =>
+              matches
+                ? Effect.logInfo(ModelDownloadMessage.skipped, {
+                    model: model.name,
+                  })
+                : fetchModel(client, fileSystem, model, targetPath),
+            ),
+          ),
+      ),
+    );
 };
 
 /**
@@ -147,13 +167,13 @@ const provisionModel = (
  * so the bytes are folded into the hasher chunk by chunk as they are read.
  *
  * @param {FileSystem} fileSystem - Effect filesystem adapter.
- * @param {ModelDownload} model - Declared artefact, used for error context.
+ * @param {Pick<ModelDownload, "name">} model - Artefact used for error context.
  * @param {string} path - File to digest.
  * @returns {Effect.Effect<string, ModelDownloadError>} Hexadecimal digest.
  */
 const digestFile = (
   fileSystem: FileSystem,
-  model: ModelDownload,
+  model: Pick<ModelDownload, "name">,
   path: string,
 ): Effect.Effect<string, ModelDownloadError> =>
   Effect.suspend((): Effect.Effect<string, ModelDownloadError> => {
@@ -225,19 +245,33 @@ const syncModels = (
             }),
         ),
         Effect.zipRight(
-          Effect.forEach(
-            models.downloads,
-            (model: ModelDownload): Effect.Effect<void, ModelDownloadError> =>
-              provisionModel(client, fileSystem, models.directory, model),
-            {
-              concurrency: ModelDownloadPolicy.concurrency,
-              discard: true,
-            },
+          Path.pipe(
+            Effect.flatMap(
+              (path: Path): Effect.Effect<void, ModelDownloadError> =>
+                Effect.forEach(
+                  models.downloads,
+                  (
+                    model: ModelDownload,
+                  ): Effect.Effect<void, ModelDownloadError> =>
+                    provisionModel(
+                      client,
+                      fileSystem,
+                      path,
+                      models.directory,
+                      model,
+                    ),
+                  {
+                    concurrency: ModelDownloadPolicy.concurrency,
+                    discard: true,
+                  },
+                ),
+            ),
+            Effect.provide(BunPath.layer),
           ),
         ),
       );
 
-/** Idempotent provisioning of every model declared in the environment. */
+/** Idempotent provisioning of model downloads declared in the configuration. */
 class ModelDownloader extends Effect.Service<ModelDownloader>()(
   ServiceTag.modelDownloader,
   {

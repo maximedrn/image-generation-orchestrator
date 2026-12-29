@@ -10,6 +10,7 @@
 .env
 .env.*
 !.env.example
+/config/config.yaml
 
 # Node.js.
 node_modules

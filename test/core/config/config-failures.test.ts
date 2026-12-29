@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { validatePlatformConfig } from "@app/core/config/config.helpers";
 import { loadConfig } from "@app/core/config/config.service";
 import type {
   EngineConfig,
   PlatformConfig,
 } from "@app/core/config/config.types";
+import { validatePlatformConfig } from "@app/core/config/config.validation";
 import { ErrorTag } from "@app/core/errors/error.constants";
 import type { ConfigError } from "@app/core/errors/error.types";
 import { BunFileSystem } from "@effect/platform-bun";

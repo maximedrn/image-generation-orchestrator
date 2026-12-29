@@ -1,0 +1,44 @@
+services:
+  engine-runtime:
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        while IFS= read -r argument; do
+          set -- "$$@" "$$argument"
+        done < /models/.engine-arguments
+        exec sd-server "$$@"
+      - sd-server
+
+  rocm-wsl-runtime:
+    extends:
+      service: engine-runtime
+    command:
+      - --backend
+      - ROCm0
+    devices:
+      - /dev/dxg:/dev/dxg
+    environment:
+      HSA_ENABLE_DXG_DETECTION: "1"
+      LD_LIBRARY_PATH: /opt/rocm/core-10.1/lib:/opt/rocm/lib:/usr/local/lib
+    volumes:
+      - type: bind
+        source: /usr/lib/wsl/lib/libdxcore.so
+        target: /usr/lib/libdxcore.so
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${WSL_ROCM_DRIVER_DIRECTORY:-./config/wsl}/librocdxg.so
+        target: /usr/lib/librocdxg.so
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${WSL_ROCM_DRIVER_DIRECTORY:-./config/wsl}/librocdxg.so
+        target: /usr/lib/librocdxg.so.1
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${WSL_ROCM_DRIVER_DIRECTORY:-./config/wsl}/dids.conf
+        target: /usr/share/rocdxg/dids.conf
+        read_only: true
+        bind: { create_host_path: false }

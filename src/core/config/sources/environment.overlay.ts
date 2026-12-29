@@ -6,29 +6,17 @@ import {
   ConfigSchemaLimits,
   EngineBackend,
   EnvironmentSyntax,
-  ModelEnvironmentPrefix,
 } from "@app/core/config/config.constants";
-import type { PlatformConfigFile } from "@app/core/config/config.schema";
 import type {
   ConfigOverlay,
   EngineBackendValue,
-  ModelDownload,
 } from "@app/core/config/config.types";
+import type { PlatformConfigFile } from "@app/core/config/schema/platform.schema";
 import { ConfigError } from "@app/core/errors/error.types";
-import {
-  Config,
-  ConfigProvider,
-  Effect,
-  HashMap,
-  Option,
-  Redacted,
-} from "effect";
+import { Config, ConfigProvider, Effect, Option, Redacted } from "effect";
 
 /**
  * Builds an Effect config provider over an explicit environment snapshot.
- *
- * The `__` path delimiter keeps single-underscore names such as
- * `MODEL__CONTROLNET_CANNY` inside one map entry instead of nesting them.
  *
  * @param {Readonly<Record<string, string | undefined>>} environment - Environment snapshot.
  * @returns {ConfigProvider.ConfigProvider} Provider reading the given snapshot.
@@ -52,51 +40,6 @@ const createEnvironmentProvider = (
       ),
     ),
     { pathDelim: EnvironmentSyntax.pathDelimiter },
-  );
-
-/**
- * Derives a stable local filename from a declared model URL.
- *
- * @param {string} url - Absolute model download URL.
- * @param {string} fallback - Declaration name used when the URL has no path segment.
- * @returns {string} Local file name written under the model directory.
- */
-const modelFileName = (url: string, fallback: string): string =>
-  Option.getOrElse(
-    Option.fromNullable(
-      new URL(url).pathname.split(EnvironmentSyntax.urlPathSeparator).at(-1),
-    ).pipe(Option.filter((segment: string): boolean => segment.length > 0)),
-    (): string => fallback,
-  );
-
-/**
- * Reads every `MODEL__<name>` declaration and its optional integrity digest.
- *
- * @returns {Config.Config<readonly ModelDownload[]>} Declared model artefacts.
- */
-const modelDownloadsConfig: Config.Config<readonly ModelDownload[]> =
-  Config.all([
-    Config.hashMap(Config.string(), ModelEnvironmentPrefix.url),
-    Config.hashMap(Config.string(), ModelEnvironmentPrefix.digest),
-  ]).pipe(
-    Config.map(
-      ([urls, digests]: readonly [
-        HashMap.HashMap<string, string>,
-        HashMap.HashMap<string, string>,
-      ]): readonly ModelDownload[] =>
-        [...HashMap.entries(urls)].map(
-          ([name, url]: readonly [string, string]): ModelDownload => ({
-            name: modelFileName(url, name),
-            ...Option.match(HashMap.get(digests, name), {
-              onNone: (): Record<string, never> => ({}),
-              onSome: (sha256: string): { readonly sha256: string } => ({
-                sha256,
-              }),
-            }),
-            url,
-          }),
-        ),
-    ),
   );
 
 /** Optional listener port override. */
@@ -173,7 +116,6 @@ const readConfigOverlay = (
     Config.string(ConfigEnvironment.modelDirectory).pipe(
       Config.withDefault(ConfigDefaults.modelDirectory),
     ),
-    modelDownloadsConfig,
     portConfig,
   ]).pipe(
     Effect.map(
@@ -184,7 +126,6 @@ const readConfigOverlay = (
         engineBackend,
         engineUrl,
         modelDirectory,
-        modelDownloads,
         port,
       ]): ConfigOverlay => ({
         apiKey,
@@ -205,7 +146,6 @@ const readConfigOverlay = (
           }),
         }),
         modelDirectory,
-        modelDownloads,
         ...Option.match(port, {
           onNone: (): Record<string, never> => ({}),
           onSome: (value: number): { readonly port: number } => ({
@@ -221,9 +161,4 @@ const readConfigOverlay = (
     ),
   );
 
-export {
-  callbackSecretConfig,
-  createEnvironmentProvider,
-  modelFileName,
-  readConfigOverlay,
-};
+export { callbackSecretConfig, createEnvironmentProvider, readConfigOverlay };

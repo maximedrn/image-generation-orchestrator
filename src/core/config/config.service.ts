@@ -1,26 +1,30 @@
 import {
   ConfigDefaults,
   ConfigEnvironment,
-  ConfigMessage,
 } from "@app/core/config/config.constants";
-import { validatePlatformConfig } from "@app/core/config/config.helpers";
-import { readConfigOverlay } from "@app/core/config/config.overlay";
-import type { PlatformConfigFile } from "@app/core/config/config.schema";
-import { PlatformConfigFileSchema } from "@app/core/config/config.schema";
+import { mergeConfig } from "@app/core/config/config.mapping";
 import type {
   ConfigOverlay,
-  EngineConfig,
   PlatformConfig,
 } from "@app/core/config/config.types";
-import { ConfigError } from "@app/core/errors/error.types";
+import { validatePlatformConfig } from "@app/core/config/config.validation";
+import type { PlatformConfigFile } from "@app/core/config/schema/platform.schema";
+import { readConfigOverlay } from "@app/core/config/sources/environment.overlay";
+import { VaultKey } from "@app/core/config/sources/infisical/vault.constants";
+import { resolveStartupEnvironment } from "@app/core/config/sources/infisical/vault.gateway";
 import {
-  PayloadEncoding,
-  SchemaParseOption,
-} from "@app/core/runtime/runtime.constants";
+  decodeConfigYaml,
+  readConfigFile,
+} from "@app/core/config/sources/yaml.source";
+import type { ConfigError } from "@app/core/errors/error.types";
 import { ServiceTag } from "@app/core/runtime/service.constants";
-import { FileSystem } from "@effect/platform/FileSystem";
-import { Context, Effect, Layer, Schema } from "effect";
-import { parse as parseYaml } from "yaml";
+import type { FileSystem } from "@effect/platform/FileSystem";
+import { Context, Effect, Layer, Option } from "effect";
+
+/** Environment values provided at startup. */
+type StartupEnvironment = Readonly<Record<string, string | undefined>>;
+/** Effect that resolves the configuration before opening resources. */
+type RuntimeConfig = Effect.Effect<PlatformConfig, ConfigError, FileSystem>;
 
 /** Effect Context tag carrying the immutable resolved configuration. */
 class ConfigService extends Context.Tag(ServiceTag.configService)<
@@ -29,112 +33,24 @@ class ConfigService extends Context.Tag(ServiceTag.configService)<
 >() {}
 
 /**
- * Applies the environment overlay to one configured engine.
- *
- * @param {EngineConfig} engine - Engine decoded from the YAML document.
- * @param {ConfigOverlay} overlay - Environment overrides.
- * @returns {EngineConfig} Engine with backend and URL overrides applied.
- */
-const overlayEngine = (
-  engine: EngineConfig,
-  overlay: ConfigOverlay,
-): EngineConfig => ({
-  ...engine,
-  backend: overlay.engineBackend ?? engine.backend,
-  url: overlay.engineUrl ?? engine.url,
-});
-
-/**
- * Merges the decoded YAML document with its environment overlay.
- *
- * @param {PlatformConfigFile} decoded - Structurally validated YAML document.
- * @param {ConfigOverlay} overlay - Environment overrides.
- * @returns {PlatformConfig} Fully resolved immutable configuration.
- */
-const mergeConfig = (
-  decoded: PlatformConfigFile,
-  overlay: ConfigOverlay,
-): PlatformConfig => ({
-  ...decoded,
-  callbacks: {
-    ...decoded.callbacks,
-    allowedUrls: overlay.callbackUrl
-      ? [...decoded.callbacks.allowedUrls, overlay.callbackUrl]
-      : decoded.callbacks.allowedUrls,
-    secret: overlay.callbackSecret,
-  },
-  engines: decoded.engines.map(
-    (engine: EngineConfig): EngineConfig => overlayEngine(engine, overlay),
-  ),
-  modelSource: {
-    directory: overlay.modelDirectory,
-    downloads: overlay.modelDownloads,
-  },
-  security: { apiKey: overlay.apiKey, auth: decoded.security.auth },
-  server: { ...decoded.server, port: overlay.port ?? decoded.server.port },
-});
-
-/**
- * Reads and structurally decodes the YAML platform configuration document.
- *
- * @param {string} path - YAML file path.
- * @returns {Effect.Effect<PlatformConfigFile, ConfigError, FileSystem>} Decoded document.
- */
-const readConfigFile = (
-  path: string,
-): Effect.Effect<PlatformConfigFile, ConfigError, FileSystem> =>
-  FileSystem.pipe(
-    Effect.flatMap(
-      (fileSystem: FileSystem): Effect.Effect<string, ConfigError> =>
-        fileSystem.readFileString(path, PayloadEncoding.utf8).pipe(
-          Effect.mapError(
-            (cause: unknown): ConfigError =>
-              new ConfigError({
-                cause,
-                message: `${ConfigMessage.unreadableFile}: ${path}`,
-              }),
-          ),
-        ),
-    ),
-    Effect.flatMap(
-      (raw: string): Effect.Effect<unknown, ConfigError> =>
-        Effect.try({
-          catch: (cause: unknown): ConfigError =>
-            new ConfigError({
-              cause,
-              message: `${ConfigMessage.invalidYaml}: ${path}`,
-            }),
-          try: (): unknown => parseYaml(raw),
-        }),
-    ),
-    Effect.flatMap(
-      (parsed: unknown): Effect.Effect<PlatformConfigFile, ConfigError> =>
-        Schema.decodeUnknown(PlatformConfigFileSchema, {
-          onExcessProperty: SchemaParseOption.rejectExcessProperty,
-        })(parsed).pipe(
-          Effect.mapError(
-            (cause: unknown): ConfigError =>
-              new ConfigError({
-                cause,
-                message: `${ConfigMessage.validationFailed}: ${path}`,
-              }),
-          ),
-        ),
-    ),
-  );
-
-/**
  * Loads, validates and resolves the complete platform configuration.
  *
  * @param {string} path - YAML file path.
- * @param {Readonly<Record<string, string | undefined>>} environment - Environment snapshot.
- * @returns {Effect.Effect<PlatformConfig, ConfigError, FileSystem>} Typed configuration.
+ * @param {StartupEnvironment} environment - Startup inputs.
+ * @return {RuntimeConfig} Configuration loading effect.
  */
 const loadConfig = (
   path: string,
-  environment: Readonly<Record<string, string | undefined>>,
-): Effect.Effect<PlatformConfig, ConfigError, FileSystem> =>
-  readConfigFile(path).pipe(
+  environment: StartupEnvironment,
+): RuntimeConfig => {
+  const document: Option.Option<string> = Option.fromNullable(
+    environment[VaultKey.yaml],
+  );
+  const input: Effect.Effect<PlatformConfigFile, ConfigError, FileSystem> =
+    Option.isSome(document)
+      ? decodeConfigYaml(document.value)
+      : readConfigFile(path);
+  return input.pipe(
     Effect.flatMap(
       (
         decoded: PlatformConfigFile,
@@ -148,24 +64,36 @@ const loadConfig = (
     ),
     Effect.tap(validatePlatformConfig),
   );
+};
 
-/** Live configuration layer backed by the Bun environment and Effect FileSystem. */
+/**
+ * Resolves the selected config source before opening application resources.
+ * @param {StartupEnvironment} environment - Startup inputs.
+ * @return {RuntimeConfig} Configuration loading effect.
+ */
+const loadStartupConfig = (
+  environment: StartupEnvironment,
+): Effect.Effect<PlatformConfig, ConfigError, FileSystem> =>
+  resolveStartupEnvironment(environment).pipe(
+    Effect.flatMap(
+      (
+        resolved: StartupEnvironment,
+      ): Effect.Effect<PlatformConfig, ConfigError, FileSystem> =>
+        loadConfig(
+          resolved[ConfigEnvironment.configPath] ?? ConfigDefaults.path,
+          resolved,
+        ),
+    ),
+  );
+
+/** Live configuration layer backed by the selected startup source. */
 const ConfigServiceLive: Layer.Layer<ConfigService, ConfigError, FileSystem> =
   Layer.effect(
     ConfigService,
     Effect.suspend(
       (): Effect.Effect<PlatformConfig, ConfigError, FileSystem> =>
-        loadConfig(
-          Bun.env[ConfigEnvironment.configPath] ?? ConfigDefaults.path,
-          Bun.env,
-        ),
+        loadStartupConfig(Bun.env),
     ),
   );
 
-export {
-  ConfigService,
-  ConfigServiceLive,
-  loadConfig,
-  mergeConfig,
-  readConfigFile,
-};
+export { ConfigService, ConfigServiceLive, loadConfig, loadStartupConfig };

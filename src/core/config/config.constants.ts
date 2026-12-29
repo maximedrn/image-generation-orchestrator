@@ -9,6 +9,7 @@ const ConfigEnvironment = {
   callbackSecret: "PLATFORM_CALLBACK_SECRET",
   callbackUrl: "PLATFORM_CALLBACK_URL",
   configPath: "PLATFORM_CONFIG",
+  engineArgumentFile: "ENGINE_ARGUMENT_FILE",
   engineBackend: "ENGINE_BACKEND",
   engineUrl: "ENGINE_URL",
   modelDirectory: "MODEL_DIRECTORY",
@@ -18,7 +19,7 @@ const ConfigEnvironment = {
 /** Fallback values applied when the environment does not override the file. */
 const ConfigDefaults = {
   modelDirectory: "./config/models",
-  path: "config/platform.yaml",
+  path: "config/config.yaml",
 } as const;
 
 /** Cross-field invariants that the structural schema cannot express. */
@@ -112,6 +113,7 @@ const ConfigMessage = {
   duplicateEngineId: "duplicate engine id",
   engineNotAssigned: "model is not assigned to any engine",
   invalidEngineUrl: "engine has an invalid absolute URL",
+  invalidModelFilename: "model filenames must match their catalog IDs",
   invalidYaml: "invalid YAML in configuration file",
   missingApiKey: `environment variable ${ConfigEnvironment.apiKey} is missing or empty`,
   noEngine: "at least one inference engine is required",
@@ -126,10 +128,32 @@ const EnvironmentSyntax = {
   urlPathSeparator: "/",
 } as const;
 
-/** Environment prefixes declaring model artefacts and their digests. */
-const ModelEnvironmentPrefix = {
-  digest: "MODEL_SHA256",
-  url: "MODEL",
+/** Syntax of public sources and their required digests. */
+const ModelAssetPattern = {
+  guideId: /^(?:pose|softedge|depth)$/u,
+  id: /^[a-z0-9][a-z0-9_-]*$/u,
+  sha256: /^[a-fA-F0-9]{64}$/u,
+  url: /^https:\/\/[^\s]+$/u,
+} as const;
+
+/** Checkpoint families supported by the native inpainting adapter. */
+const ModelFamily = {
+  sd1: "sd1",
+  sdxl: "sdxl",
+} as const;
+
+/** Catalog directories and filename extensions used by the engine. */
+const ModelAssetFile = {
+  checkpoints: "checkpoints",
+  controlnets: "controlnets",
+  ggufExtension: ".gguf",
+  guideExtension: ".onnx",
+  guides: "guides",
+  nameStart: 0,
+  pathSeparator: "/",
+  sdxlMixedSuffix: "-sdxl-mix",
+  sdxlSuffix: "-sdxl",
+  weightsExtension: ".safetensors",
 } as const;
 
 export {
@@ -143,6 +167,8 @@ export {
   EngineProvider,
   EngineUrlProtocol,
   EnvironmentSyntax,
-  ModelEnvironmentPrefix,
+  ModelAssetFile,
+  ModelAssetPattern,
+  ModelFamily,
   ModelFeature,
 };

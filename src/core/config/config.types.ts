@@ -2,8 +2,10 @@ import type {
   AuthMode,
   EngineBackend,
   EngineProvider,
+  ModelFamily,
   ModelFeature,
 } from "@app/core/config/config.constants";
+import type { ModelAssets } from "@app/core/config/schema/model-assets.schema";
 
 /** HTTP listener configuration. */
 interface ServerConfig {
@@ -68,6 +70,7 @@ interface LimitsConfig {
 
 /** One public model alias, its safety bounds and the capabilities it offers. */
 interface ModelConfig {
+  readonly family?: (typeof ModelFamily)[keyof typeof ModelFamily];
   readonly features: readonly ModelFeatureValue[];
   readonly maxHeight: number;
   readonly maxWidth: number;
@@ -103,9 +106,11 @@ interface EngineConfig {
   readonly circuitBreaker: CircuitBreakerConfig;
   readonly id: string;
   readonly maxConcurrent: number;
+  readonly modelAssets?: ModelAssets;
   readonly models: readonly string[];
   readonly provider: EngineProviderValue;
   readonly requestTimeoutSeconds: number;
+  readonly sdxlModels?: readonly string[];
   readonly url: string;
 }
 
@@ -114,10 +119,12 @@ interface ModelDownload {
   readonly name: string;
   readonly sha256?: string;
   readonly url: string;
+  readonly verifyExisting?: boolean;
 }
 
 /** Local model directory and the artefacts to fetch into it. */
 interface ModelsConfig {
+  readonly assets?: ModelAssets;
   readonly directory: string;
   readonly downloads: readonly ModelDownload[];
 }
@@ -145,7 +152,6 @@ interface ConfigOverlay {
   readonly engineBackend?: EngineBackendValue;
   readonly engineUrl?: string;
   readonly modelDirectory: string;
-  readonly modelDownloads: readonly ModelDownload[];
   readonly port?: number;
 }
 

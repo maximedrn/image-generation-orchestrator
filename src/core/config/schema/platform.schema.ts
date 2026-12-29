@@ -3,9 +3,11 @@ import {
   ConfigSchemaLimits,
   EngineBackend,
   EngineProvider,
+  ModelFamily,
   ModelFeature,
 } from "@app/core/config/config.constants";
 import type { ModelFeatureValue } from "@app/core/config/config.types";
+import { ModelAssetsSchema } from "@app/core/config/schema/model-assets.schema";
 import { Schema } from "effect";
 
 /** Non-empty string reused by every textual configuration field. */
@@ -153,6 +155,12 @@ const LimitsSchema = Schema.Struct({
 
 /** Per-model safety bounds and declared capabilities section. */
 const ModelSchema = Schema.Struct({
+  family: Schema.optionalWith(
+    Schema.Literal(ModelFamily.sd1, ModelFamily.sdxl),
+    {
+      exact: true,
+    },
+  ),
   // Absent means text-to-image only: an alias whose engine loaded nothing but a
   // checkpoint is the common case, and it should not have to say so.
   features: Schema.optionalWith(
@@ -236,6 +244,7 @@ const RateLimitSchema = Schema.Struct({
 
 /** Complete YAML document accepted by the platform. */
 const PlatformConfigFileSchema = Schema.Struct({
+  assets: ModelAssetsSchema,
   callbacks: CallbacksSchema,
   catalog: CatalogSchema,
   engines: Schema.Array(EngineSchema),

@@ -1,20 +1,21 @@
 import { AppModule } from "@app/app.module";
+import { ConfigEnvironment } from "@app/core/config/config.constants";
 import {
-  ConfigDefaults,
-  ConfigEnvironment,
-} from "@app/core/config/config.constants";
-import { ConfigService, loadConfig } from "@app/core/config/config.service";
+  ConfigService,
+  loadStartupConfig,
+} from "@app/core/config/config.service";
 import type { PlatformConfig } from "@app/core/config/config.types";
 import { HttpLog, HttpServerTimeout } from "@app/core/http/http.constants";
 import { ShutdownSignal } from "@app/core/runtime/runtime.constants";
 import { createAppRuntime } from "@app/core/runtime/runtime.factory";
 import type { AppRuntime } from "@app/core/runtime/runtime.types";
 import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { publishEngineArguments } from "@app/infrastructure/models/engine-arguments.service";
 import { ModelDownloader } from "@app/infrastructure/models/model-downloader.service";
 import { registerImageParser } from "@app/modules/images/image.parser";
 import { registerProgressSocket } from "@app/modules/jobs/progress/progress.socket";
 import { FetchHttpClient } from "@effect/platform";
-import { BunFileSystem, BunRuntime } from "@effect/platform-bun";
+import { BunFileSystem, BunPath, BunRuntime } from "@effect/platform-bun";
 import { NestFactory } from "@nestjs/core";
 import {
   FastifyAdapter,
@@ -81,11 +82,19 @@ const provisionModels = (config: PlatformConfig): Effect.Effect<void> =>
  */
 const bootstrap = (): Effect.Effect<void> =>
   Effect.gen(function* bootstrapEffect() {
-    const config: PlatformConfig = yield* loadConfig(
-      Bun.env[ConfigEnvironment.configPath] ?? ConfigDefaults.path,
-      Bun.env,
-    ).pipe(Effect.provide(BunFileSystem.layer), Effect.orDie);
+    const config: PlatformConfig = yield* loadStartupConfig(Bun.env).pipe(
+      Effect.provide(BunFileSystem.layer),
+      Effect.orDie,
+    );
     yield* provisionModels(config);
+    const engineArgumentFile: string | undefined =
+      Bun.env[ConfigEnvironment.engineArgumentFile];
+    if (engineArgumentFile) {
+      yield* publishEngineArguments(config, engineArgumentFile).pipe(
+        Effect.provide(Layer.merge(BunFileSystem.layer, BunPath.layer)),
+        Effect.orDie,
+      );
+    }
     const runtime: AppRuntime = createAppRuntime(config);
     // The database service is scoped, so it is built on first use -- which
     // without this is the first request. A storage root we cannot write then lets

@@ -1,35 +1,43 @@
 import { describe, expect, test } from "bun:test";
 import {
-  ConfigDefaults,
   ConfigEnvironment,
   EngineBackend,
   EngineProvider,
 } from "@app/core/config/config.constants";
-import {
-  validateEngineUrl,
-  validateModelAssignments,
-  validateUniqueEngineIds,
-} from "@app/core/config/config.helpers";
 import { loadConfig } from "@app/core/config/config.service";
 import type {
   EngineConfig,
   PlatformConfig,
 } from "@app/core/config/config.types";
+import {
+  validateEngineUrl,
+  validateModelAssignments,
+  validateUniqueEngineIds,
+} from "@app/core/config/config.validation";
 import type { ConfigError } from "@app/core/errors/error.types";
 import { BunFileSystem } from "@effect/platform-bun";
 import {
   createPlatformConfigFixture,
   getFirstEngineFixture,
 } from "@test/fixtures/platform.fixture";
-import { TestCaller, TestTempRoot } from "@test/fixtures/test.constants";
+import {
+  TestCaller,
+  TestConfigExample,
+  TestTempRoot,
+} from "@test/fixtures/test.constants";
 import { Effect, Exit } from "effect";
+
+/** Checkpoint included in the repository's example configuration. */
+const ExampleCheckpoint = {
+  file: "checkpoints/example-inpaint.safetensors",
+  id: "example-inpaint",
+} as const;
 
 /** Environment values exercised by the overlay tests. */
 const TestEnvironment = {
   apiKey: TestCaller.apiKeyVariable,
   backend: ConfigEnvironment.engineBackend,
   engineUrl: ConfigEnvironment.engineUrl,
-  modelUrl: "MODEL__SD15",
   port: ConfigEnvironment.port,
 } as const;
 
@@ -66,7 +74,7 @@ const validationFails = async (
  */
 const writeTemporaryConfig = async (): Promise<string> => {
   const path: string = `${TestTempRoot}/platform-config-${crypto.randomUUID()}.yaml`;
-  await Bun.write(path, await Bun.file(ConfigDefaults.path).text());
+  await Bun.write(path, await Bun.file(TestConfigExample).text());
   return path;
 };
 
@@ -105,18 +113,16 @@ describe("configuration loading", (): void => {
     expect(config.engines[0]?.url).toBe("http://127.0.0.1:9000");
   });
 
-  test("collects declared model downloads and derives their file names", async (): Promise<void> => {
+  test("loads the example without requiring model downloads", async (): Promise<void> => {
     const config: PlatformConfig = await Effect.runPromise(
       loadConfig(await writeTemporaryConfig(), {
         [TestEnvironment.apiKey]: TestApiKey,
-        [TestEnvironment.modelUrl]:
-          "https://example.test/models/v1-5-pruned.safetensors",
       }).pipe(Effect.provide(BunFileSystem.layer)),
     );
-    expect(config.modelSource.downloads).toHaveLength(1);
-    expect(config.modelSource.downloads[0]?.name).toBe(
-      "v1-5-pruned.safetensors",
-    );
+    expect(
+      config.modelSource.assets?.checkpoints[ExampleCheckpoint.id]?.file,
+    ).toBe(ExampleCheckpoint.file);
+    expect(config.modelSource.downloads).toEqual([]);
   });
 
   test("keeps the YAML values when the environment adds no override", async (): Promise<void> => {
@@ -127,7 +133,6 @@ describe("configuration loading", (): void => {
     );
     expect(config.server.port).toBe(3000);
     expect(config.engines[0]?.backend).toBe(EngineBackend.cpu);
-    expect(config.modelSource.downloads).toHaveLength(0);
   });
 });
 

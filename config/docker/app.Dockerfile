@@ -43,7 +43,7 @@ COPY --chown=platform:platform \
 USER platform
 
 ENV NODE_ENV=production
-ENV PLATFORM_CONFIG=/config/platform.yaml
+ENV PLATFORM_CONFIG=/config/config.yaml
 
 EXPOSE 3000
 
