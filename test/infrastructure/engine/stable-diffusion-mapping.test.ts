@@ -2,20 +2,20 @@ import { describe, expect, test } from "bun:test";
 import { EngineJobStatus } from "@app/infrastructure/engine/engine.constants";
 import type { EngineJob } from "@app/infrastructure/engine/engine.types";
 import {
-  StableDiffusionJobKind,
-  StableDiffusionJobStatus,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.constants";
-import type {
-  StableDiffusionJob,
-  StableDiffusionJobStatusValue,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.types";
-import { StableDiffusionJobSchema } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.types";
-import {
   toEngineImageResult,
   toEngineImageResultSet,
   toEngineJob,
   toEngineJobStatus,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.utils";
+} from "@app/infrastructure/engine/stable-diffusion/mapping/response.mapping";
+import {
+  StableDiffusionJobKind,
+  StableDiffusionJobStatus,
+} from "@app/infrastructure/engine/stable-diffusion/protocol/native.constants";
+import { StableDiffusionJobSchema } from "@app/infrastructure/engine/stable-diffusion/protocol/native.schema";
+import type {
+  StableDiffusionJob,
+  StableDiffusionJobStatusValue,
+} from "@app/infrastructure/engine/stable-diffusion/protocol/native.types";
 import { OutputFormat } from "@app/modules/jobs/job.constants";
 import type { JobCreateRequest } from "@app/modules/jobs/job.types";
 import {

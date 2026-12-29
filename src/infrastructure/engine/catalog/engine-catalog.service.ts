@@ -166,10 +166,19 @@ class EngineCatalog extends Effect.Service<EngineCatalog>()(
         new Map<string, EngineCapabilities>(),
       );
       yield* Effect.forkScoped(
-        refreshAllEngines(config, gateway, stateRef).pipe(
-          Effect.repeat(
-            Schedule.spaced(Duration.seconds(config.catalog.refreshSeconds)),
-          ),
+        Effect.forEach(
+          config.engines,
+          (engine: EngineConfig): Effect.Effect<void> =>
+            refreshEngineCapabilities(gateway, stateRef, engine).pipe(
+              Effect.retry(
+                Schedule.spaced(
+                  Duration.seconds(config.catalog.refreshSeconds),
+                ),
+              ),
+              Effect.asVoid,
+              Effect.orDie,
+            ),
+          { concurrency: EffectConcurrency.unbounded, discard: true },
         ),
       );
       return createEngineCatalog(config, gateway, stateRef);

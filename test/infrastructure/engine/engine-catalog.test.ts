@@ -6,11 +6,15 @@ import type {
 } from "@app/core/config/config.types";
 import { EngineUnavailableError } from "@app/core/errors/error.types";
 import {
+  type CatalogState,
   missingEngineFeatures,
   toModelViews,
 } from "@app/infrastructure/engine/catalog/engine-catalog.helpers";
 import type { EngineCatalogShape } from "@app/infrastructure/engine/catalog/engine-catalog.interface";
-import { createEngineCatalog } from "@app/infrastructure/engine/catalog/engine-catalog.service";
+import {
+  createEngineCatalog,
+  refreshAllEngines,
+} from "@app/infrastructure/engine/catalog/engine-catalog.service";
 import { EngineFeature } from "@app/infrastructure/engine/engine.constants";
 import type {
   EngineGatewayError,
@@ -29,12 +33,18 @@ import {
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
 import { TestTempRoot } from "@test/fixtures/test.constants";
-import { Effect, Option, Ref } from "effect";
+import { Effect, Option, Ref, Stream } from "effect";
 
 /** Configuration every scenario in this suite starts from. */
 const CatalogConfig: PlatformConfig = createPlatformConfigFixture(
   `${TestTempRoot}/engine-catalog`,
 );
+
+/** Additional engine whose probe fails during a mixed refresh pass. */
+const OfflineEngine: EngineConfig = {
+  ...getFirstEngineFixture(CatalogConfig),
+  id: "engine-offline",
+} as const;
 
 /** Capabilities the reachable engine reports. */
 const ReportedCapabilities: EngineCapabilities = createCapabilitiesFixture({
@@ -55,6 +65,11 @@ const createProbeGateway = (reachable: boolean): EngineGatewayShape => ({
     reachable
       ? Effect.succeed(ReportedCapabilities)
       : Effect.fail(new EngineUnavailableError({ message: "engine is down" })),
+  /**
+   * Supplies the simulated engine stream.
+   * @return {Stream.Stream<EngineJob, EngineGatewayError>} Fixture updates.
+   */
+  observe: (): Stream.Stream<EngineJob> => Stream.empty,
   poll: (): Effect.Effect<EngineJob, EngineGatewayError> =>
     Effect.die("unused"),
   submit: (): Effect.Effect<EngineSubmission, EngineGatewayError> =>
@@ -178,6 +193,41 @@ describe("engine capability catalog", (): void => {
     expect(Option.isNone(cached)).toBe(true);
   });
 
+  test("caches reachable engines when others fail in the same pass", async (): Promise<void> => {
+    const online: EngineConfig = getFirstEngineFixture(CatalogConfig);
+    const config: PlatformConfig = {
+      ...CatalogConfig,
+      engines: [OfflineEngine, online],
+    };
+    const responsive: EngineGatewayShape = createProbeGateway(true);
+    const unresponsive: EngineGatewayShape = createProbeGateway(false);
+    const gateway: EngineGatewayShape = {
+      ...responsive,
+      /**
+       * Answers probes for the reachable engine and fails the others.
+       * @param {EngineConfig} engine - Engine being probed.
+       * @return {Effect.Effect<EngineCapabilities, EngineGatewayError>} Result.
+       */
+      capabilities: (
+        engine: EngineConfig,
+      ): Effect.Effect<EngineCapabilities, EngineGatewayError> =>
+        engine.id === online.id
+          ? responsive.capabilities(engine)
+          : unresponsive.capabilities(engine),
+    };
+    const cached: CatalogState = await Effect.runPromise(
+      Ref.make<CatalogState>(new Map()).pipe(
+        Effect.flatMap(
+          (stateRef: Ref.Ref<CatalogState>): Effect.Effect<CatalogState> =>
+            refreshAllEngines(config, gateway, stateRef).pipe(
+              Effect.zipRight(Ref.get(stateRef)),
+            ),
+        ),
+      ),
+    );
+    expect(cached).toEqual(new Map([[online.id, ReportedCapabilities]]));
+  });
+
   test("bounds the published dimensions by the stricter of the two limits", (): void => {
     const bounded: PlatformConfig = {
       ...CatalogConfig,
@@ -194,7 +244,7 @@ describe("engine capability catalog", (): void => {
       getFirstEngineFixture(CatalogConfig),
       createCapabilitiesFixture({ features: [EngineFeature.imageToImage] }),
     );
-    expect(missing).toContain(ModelFeature.controlNet);
+    expect(missing).toContain(ModelFeature.multiControlNet);
     expect(missing).not.toContain(ModelFeature.imageToImage);
   });
 });

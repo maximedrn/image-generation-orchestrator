@@ -9,13 +9,14 @@ import type {
   LimitExceededError,
 } from "@app/core/errors/error.types";
 import type { InputImage } from "@app/modules/images/image.types";
+import { validateImages } from "@app/modules/jobs/admission/job-image.helpers";
+import { validateJobLimits } from "@app/modules/jobs/admission/job-limits.helpers";
 import {
   JobLimitName,
   JobMode,
   JobPublicErrorCode,
   JobStatus,
 } from "@app/modules/jobs/job.constants";
-import { validateJobLimits } from "@app/modules/jobs/job.helpers";
 import { toJobResponse } from "@app/modules/jobs/job.service";
 import type {
   InpaintRequest,
@@ -25,7 +26,6 @@ import type {
   JobResult,
 } from "@app/modules/jobs/job.types";
 import { referencedImageIds } from "@app/modules/jobs/job.utils";
-import { validateImages } from "@app/modules/jobs/job-image.helpers";
 import { createMemoryInputRepository } from "@test/fixtures/input.fixture";
 import {
   createInputImageFixture,

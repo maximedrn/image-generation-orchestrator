@@ -7,21 +7,27 @@ import {
   ModelDownloader,
   type ModelDownloaderShape,
 } from "@app/infrastructure/models/model-downloader.service";
+import { ModelDownloadMessage } from "@app/infrastructure/models/models.constants";
 import { FetchHttpClient } from "@effect/platform";
 import { BunFileSystem } from "@effect/platform-bun";
-import { createPlatformConfigFixture } from "@test/fixtures/platform.fixture";
+import {
+  type BlockedStorageRoot,
+  createBlockedStorageRoot,
+  createPlatformConfigFixture,
+} from "@test/fixtures/platform.fixture";
 import { TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Either, Layer } from "effect";
 
 describe("model provisioning wiring", (): void => {
   test("reports a model directory it cannot create", async (): Promise<void> => {
+    const blocked: BlockedStorageRoot = await createBlockedStorageRoot();
     const base: PlatformConfig = createPlatformConfigFixture(
       `${TestTempRoot}/models-deny`,
     );
     const config: PlatformConfig = {
       ...base,
       modelSource: {
-        directory: "/proc/nope/models",
+        directory: blocked.root,
         downloads: [
           { name: "demo.safetensors", url: "https://example.invalid/demo" },
         ],
@@ -48,11 +54,18 @@ describe("model provisioning wiring", (): void => {
               ),
             ),
           ),
+        ).pipe(
+          Effect.ensuring(
+            Effect.promise((): Promise<void> => blocked.blocker.delete()),
+          ),
         ),
       );
     expect(Either.isLeft(outcome)).toBe(true);
     if (Either.isLeft(outcome)) {
       expect(outcome.left._tag).toBe(ErrorTag.modelDownload);
+      expect(outcome.left.message).toBe(
+        ModelDownloadMessage.unreadableDirectory,
+      );
     }
   });
 });

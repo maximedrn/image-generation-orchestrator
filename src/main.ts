@@ -9,7 +9,7 @@ import { HttpLog, HttpServerTimeout } from "@app/core/http/http.constants";
 import { ShutdownSignal } from "@app/core/runtime/runtime.constants";
 import { createAppRuntime } from "@app/core/runtime/runtime.factory";
 import type { AppRuntime } from "@app/core/runtime/runtime.types";
-import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { JobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import { publishEngineArguments } from "@app/infrastructure/models/engine-arguments.service";
 import { ModelDownloader } from "@app/infrastructure/models/model-downloader.service";
 import { registerImageParser } from "@app/modules/images/image.parser";
@@ -116,7 +116,7 @@ const bootstrap = (): Effect.Effect<void> =>
     // Before Nest wraps the adapter, because the socket route and the hooks
     // that let the listener come down again both have to be installed ahead of
     // the routes Nest registers.
-    registerProgressSocket(adapter, runtime, config);
+    registerProgressSocket(adapter, runtime);
     const application: NestFastifyApplication = yield* Effect.promise(
       (): Promise<NestFastifyApplication> =>
         NestFactory.create<NestFastifyApplication>(

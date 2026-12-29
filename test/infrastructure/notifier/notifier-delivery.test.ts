@@ -4,18 +4,22 @@ import { DatabaseError } from "@app/core/errors/error.types";
 import type { CallbackRow } from "@app/infrastructure/database/database.schema";
 import { callbackDeliveries } from "@app/infrastructure/database/database.schema";
 import type { DatabaseServiceShape } from "@app/infrastructure/database/database.types";
-import { createCallbackRepository } from "@app/infrastructure/database/repository/callback-repository.service";
-import { createJobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { createCallbackRepository } from "@app/infrastructure/database/repository/callbacks/callback-repository.service";
+import { createJobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import {
   DeliverySignature,
   DeliveryState,
 } from "@app/infrastructure/notifier/notifier.constants";
-import type { CallbackRepositoryShape } from "@app/infrastructure/notifier/notifier.interface";
+import type {
+  CallbackRepositoryShape,
+  NotifierShape,
+} from "@app/infrastructure/notifier/notifier.interface";
 import {
   createNotifier,
   drainOnce,
   safeDrainOnce,
 } from "@app/infrastructure/notifier/notifier.service";
+import type { DeliverySettlement } from "@app/infrastructure/notifier/notifier.types";
 import { JobStatus } from "@app/modules/jobs/job.constants";
 import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
 import type { Job } from "@app/modules/jobs/job.types";
@@ -25,12 +29,13 @@ import {
   type HttpClientRequest,
   HttpClientResponse,
 } from "@effect/platform";
+import { HttpStatus } from "@nestjs/common";
 import {
   createJobFixture,
   createTestDatabase,
   TestCallback,
 } from "@test/fixtures/platform.fixture";
-import { Effect, Exit } from "effect";
+import { Duration, Effect, Exit, type Option } from "effect";
 
 /** Open in-memory databases requiring test cleanup. */
 const Databases: DatabaseServiceShape[] = [];
@@ -198,6 +203,56 @@ afterEach((): void => {
 });
 
 describe("the callback sender", (): void => {
+  test("wakes after a committed terminal transition while idle", async (): Promise<void> => {
+    const database: DatabaseServiceShape = createDatabase();
+    const repository: CallbackRepositoryShape = createCallbackRepository(
+      database.database,
+    );
+    const log: Received[] = [];
+    const checked: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const delivered: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const worker: NotifierShape = createNotifier({
+      client: receiverAnswering(HttpStatus.OK, log),
+      config: TestCallback,
+      repository: {
+        ...repository,
+        /**
+         * Signals that the sender reconciled its initially empty outbox.
+         * @return {Effect.Effect<Option.Option<string>, DatabaseError>} Due.
+         */
+        nextDue: (): Effect.Effect<Option.Option<string>, DatabaseError> =>
+          repository.nextDue().pipe(Effect.tap(Effect.sync(checked.resolve))),
+        /**
+         * Signals when the callback delivery is durably acknowledged.
+         * @param {DeliverySettlement} settlement - Callback delivery result.
+         * @param {string} now - Settlement timestamp.
+         * @return {Effect.Effect<void, DatabaseError>} Persists delivery.
+         */
+        settle: (
+          settlement: DeliverySettlement,
+          now: string,
+        ): Effect.Effect<void, DatabaseError> =>
+          repository
+            .settle(settlement, now)
+            .pipe(Effect.tap(Effect.sync(delivered.resolve))),
+      },
+    });
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.forkScoped(worker.run).pipe(
+          Effect.zipRight(Effect.promise(() => checked.promise)),
+          Effect.zipRight(
+            Effect.promise(() => finishedJob(database, ReceiverUrl)),
+          ),
+          Effect.zipRight(Effect.promise(() => delivered.promise)),
+          Effect.timeout(Duration.seconds(TestCallback.timeoutSeconds)),
+        ),
+      ),
+    );
+    expect(log).toHaveLength(OneRequest);
+    expect(onlyDelivery(database)?.state).toBe(DeliveryState.delivered);
+  });
+
   test("delivers what a job owes, signed the way the receiver checks", async (): Promise<void> => {
     const log: Received[] = [];
     const client: HttpClient.HttpClient = receiverAnswering(200, log);
@@ -330,9 +385,9 @@ describe("the callback sender", (): void => {
     // pass killed it, a transient database error would silently end every
     // callback the platform owes for the rest of the process's life.
     const failing: CallbackRepositoryShape = {
+      ...createCallbackRepository(createDatabase().database),
       claimDue: (): Effect.Effect<never, DatabaseError> =>
         Effect.fail(new DatabaseError({ message: "the database went away" })),
-      settle: (): Effect.Effect<void, DatabaseError> => Effect.void,
     };
 
     const exit: Exit.Exit<void, unknown> = await Effect.runPromiseExit(

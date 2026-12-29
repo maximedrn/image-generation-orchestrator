@@ -4,9 +4,9 @@ import type {
   PlatformConfig,
 } from "@app/core/config/config.types";
 import type { DatabaseServiceShape } from "@app/infrastructure/database/database.types";
-import { createJobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { createJobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import type { DispatcherWorkerDependencies } from "@app/infrastructure/dispatcher/dispatcher.types";
-import { pollRemoteJob } from "@app/infrastructure/dispatcher/stages/dispatcher-poll.service";
+import { observeRemoteJob } from "@app/infrastructure/dispatcher/stages/dispatcher-observe.service";
 import { EngineJobStatus } from "@app/infrastructure/engine/engine.constants";
 import type {
   EngineGatewayShape,
@@ -43,7 +43,7 @@ import {
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
 import { TestInstant, TestTempRoot } from "@test/fixtures/test.constants";
-import { Effect, Option } from "effect";
+import { Effect, Option, Stream } from "effect";
 
 /** Upstream calls observed by the polling ownership test. */
 interface PollGatewayCounters {
@@ -82,6 +82,14 @@ const createCountingGateway = (): CountingGatewayFixture => {
     },
     capabilities: (): Effect.Effect<EngineCapabilities> =>
       Effect.succeed(createCapabilitiesFixture()),
+    /**
+     * Supplies the simulated engine stream.
+     * @param {EngineConfig} engine - Fixture engine.
+     * @param {string} id - Simulated native job identifier.
+     * @return {Stream.Stream<EngineJob, EngineGatewayError>} Fixture updates.
+     */
+    observe: (engine: EngineConfig, id: string) =>
+      Stream.fromEffect(gateway.poll(engine, id)),
     poll: (): Effect.Effect<EngineJob> => {
       counters.pollCalls += 1;
       return Effect.succeed(unexpectedJob);
@@ -190,7 +198,7 @@ describe("dispatcher polling ownership", (): void => {
       storage: adapters.storage,
     };
     await Effect.runPromise(
-      pollRemoteJob(
+      observeRemoteJob(
         job,
         {
           consecutiveFailures: 0,

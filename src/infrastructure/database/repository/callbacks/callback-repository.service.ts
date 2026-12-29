@@ -1,3 +1,4 @@
+import type { DatabaseError } from "@app/core/errors/error.types";
 import { ServiceTag } from "@app/core/runtime/service.constants";
 import { DatabaseService } from "@app/infrastructure/database/database.service";
 import type {
@@ -6,10 +7,11 @@ import type {
 } from "@app/infrastructure/database/database.types";
 import {
   claimDueDeliveries,
+  nextDeliveryDue,
   settleDelivery,
-} from "@app/infrastructure/database/repository/callback-repository.helpers";
+} from "@app/infrastructure/database/repository/callbacks/callback-repository.helpers";
 import type { CallbackRepositoryShape } from "@app/infrastructure/notifier/notifier.interface";
-import { Effect } from "effect";
+import { Effect, type Option } from "effect";
 
 /**
  * Builds the Drizzle implementation of the callback outbox port.
@@ -26,6 +28,12 @@ const createCallbackRepository = (
   database: PlatformDatabase,
 ): CallbackRepositoryShape => ({
   claimDue: claimDueDeliveries.bind(undefined, database),
+  /**
+   * Determines when a sender can next claim a delivery.
+   * @return {Effect.Effect<Option.Option<string>, DatabaseError>} UTC deadline.
+   */
+  nextDue: (): Effect.Effect<Option.Option<string>, DatabaseError> =>
+    nextDeliveryDue(database),
   settle: settleDelivery.bind(undefined, database),
 });
 

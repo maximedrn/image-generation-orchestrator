@@ -1,5 +1,6 @@
 import type { EngineConfig } from "@app/core/config/config.types";
 import { EngineProtocolError } from "@app/core/errors/error.types";
+import { EngineFeature } from "@app/infrastructure/engine/engine.constants";
 import type {
   EngineGatewayError,
   EngineGatewayShape,
@@ -10,32 +11,35 @@ import type {
   EngineJob,
   EngineSubmission,
 } from "@app/infrastructure/engine/engine.types";
+import { toCatalogRequest } from "@app/infrastructure/engine/stable-diffusion/mapping/catalog-request.mapping";
 import {
+  toEngineCapabilities,
+  toEngineJob,
+} from "@app/infrastructure/engine/stable-diffusion/mapping/response.mapping";
+import {
+  StableDiffusionCatalog,
   StableDiffusionEndpoint,
   StableDiffusionHttp,
   StableDiffusionJobAction,
+  StableDiffusionJobStatus,
   StableDiffusionMessage,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.constants";
-import { requestDecodedStableDiffusion } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.helpers";
+} from "@app/infrastructure/engine/stable-diffusion/protocol/native.constants";
+import {
+  StableDiffusionCapabilitiesSchema,
+  StableDiffusionJobSchema,
+  StableDiffusionJobSubmissionSchema,
+} from "@app/infrastructure/engine/stable-diffusion/protocol/native.schema";
 import type {
   StableDiffusionCapabilities,
   StableDiffusionImageGenerationRequest,
   StableDiffusionJob,
   StableDiffusionJobSubmission,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.types";
-import {
-  StableDiffusionCapabilitiesSchema,
-  StableDiffusionJobSchema,
-  StableDiffusionJobSubmissionSchema,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.types";
-import {
-  toEngineCapabilities,
-  toEngineJob,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.utils";
-import { toStableDiffusionImageGenerationRequest } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion-request.utils";
+} from "@app/infrastructure/engine/stable-diffusion/protocol/native.types";
+import { requestDecodedStableDiffusion } from "@app/infrastructure/engine/stable-diffusion/transport/http-client";
+import { subscribeStableDiffusionJob } from "@app/infrastructure/engine/stable-diffusion/transport/job-events";
 import type { JobCreateRequest } from "@app/modules/jobs/job.types";
 import type { HttpClient } from "@effect/platform";
-import { Effect, Option, Predicate } from "effect";
+import { Effect, Option, Predicate, Stream } from "effect";
 
 /**
  * Builds an encoded native job path safe for URL interpolation.
@@ -95,9 +99,47 @@ const getStableDiffusionCapabilities = (
     path: StableDiffusionEndpoint.capabilities,
     schema: StableDiffusionCapabilitiesSchema,
   }).pipe(
-    Effect.map(
-      (capabilities: StableDiffusionCapabilities): EngineCapabilities =>
-        toEngineCapabilities(capabilities),
+    Effect.flatMap(
+      (
+        capabilities: StableDiffusionCapabilities,
+      ): Effect.Effect<EngineCapabilities, EngineGatewayError> => {
+        if (!capabilities.generation_model_selection) {
+          return Effect.fail(
+            new EngineProtocolError({
+              engineId: engine.id,
+              message: StableDiffusionMessage.modelSelectionUnavailable,
+            }),
+          );
+        }
+        if (!capabilities.job_event_stream) {
+          return Effect.fail(
+            new EngineProtocolError({
+              engineId: engine.id,
+              message: StableDiffusionMessage.missingEventStream,
+            }),
+          );
+        }
+        const reported: EngineCapabilities = toEngineCapabilities(capabilities);
+
+        const controlNetModels: readonly string[] = Object.keys(
+          engine.modelAssets?.controlnets ?? {},
+        );
+        return Effect.succeed({
+          ...reported,
+          controlNetModels,
+          features: [
+            EngineFeature.imageToImage,
+            EngineFeature.inpaint,
+            EngineFeature.lora,
+            EngineFeature.hires,
+            ...(controlNetModels.length >=
+            StableDiffusionCatalog.minimumGuideCount
+              ? [EngineFeature.multiControlNet]
+              : []),
+          ],
+          supportsImageGeneration: true,
+        });
+      },
     ),
   );
 
@@ -141,8 +183,10 @@ const submitStableDiffusionJob = (
   engine: EngineConfig,
   generation: EngineGenerationRequest,
 ): Effect.Effect<EngineSubmission, EngineGatewayError> => {
-  const nativeRequest: StableDiffusionImageGenerationRequest =
-    toStableDiffusionImageGenerationRequest(generation);
+  const nativeRequest: StableDiffusionImageGenerationRequest = toCatalogRequest(
+    engine,
+    generation,
+  );
   if (
     Predicate.isNotUndefined(generation.job.controlNets) &&
     nativeRequest.controls?.length !== generation.job.controlNets.length
@@ -184,6 +228,34 @@ const createStableDiffusionGateway = (
 ): EngineGatewayShape => ({
   cancel: cancelStableDiffusionJob.bind(undefined, client),
   capabilities: getStableDiffusionCapabilities.bind(undefined, client),
+  /**
+   * Reads progress over SSE and fetches the image once after completion.
+   * @param {EngineConfig} engine - Target inference engine.
+   * @param {string} remoteJobId - Native job identifier.
+   * @param {JobCreateRequest} request - Admitted generation parameters.
+   * @return {Stream.Stream<EngineJob, EngineGatewayError>} Native job updates.
+   */
+  observe: (
+    engine: EngineConfig,
+    remoteJobId: string,
+    request: JobCreateRequest,
+  ): Stream.Stream<EngineJob, EngineGatewayError> =>
+    subscribeStableDiffusionJob(
+      client,
+      engine,
+      stableDiffusionJobPath(remoteJobId, StableDiffusionJobAction.events),
+      (): Effect.Effect<EngineJob, EngineGatewayError> =>
+        pollStableDiffusionJob(client, engine, remoteJobId, request),
+    ).pipe(
+      Stream.mapEffect(
+        (
+          job: StableDiffusionJob,
+        ): Effect.Effect<EngineJob, EngineGatewayError> =>
+          job.status === StableDiffusionJobStatus.completed
+            ? pollStableDiffusionJob(client, engine, remoteJobId, request)
+            : Effect.succeed(toEngineJob(job, request)),
+      ),
+    ),
   poll: pollStableDiffusionJob.bind(undefined, client),
   submit: submitStableDiffusionJob.bind(undefined, client),
 });

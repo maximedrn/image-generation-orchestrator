@@ -40,7 +40,7 @@ import type {
   OpenApiDocument,
   OpenApiSchema,
 } from "@app/modules/docs/docs.types";
-import { JobCreateRequestSchema } from "@app/modules/jobs/job.schema";
+import { JobCreateRequestSchema } from "@app/modules/jobs/request/job.schema";
 
 /**
  * Named component schemas, generated before the shared definitions are read.

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { PlatformConfig } from "@app/core/config/config.types";
 import type { DatabaseServiceShape } from "@app/infrastructure/database/database.types";
-import { createJobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { createJobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import type { DispatcherWorkerDependencies } from "@app/infrastructure/dispatcher/dispatcher.types";
 import { resumeClaimedJob } from "@app/infrastructure/dispatcher/stages/dispatcher-worker.service";
 import { EngineJobStatus } from "@app/infrastructure/engine/engine.constants";
@@ -39,7 +39,7 @@ import {
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
 import { TestInstant, TestTempRoot } from "@test/fixtures/test.constants";
-import { Effect, Option } from "effect";
+import { Effect, Option, Stream } from "effect";
 
 /** Database owned by the lease-loss regression test. */
 let database: DatabaseServiceShape | undefined;
@@ -84,6 +84,11 @@ const createAdapters = (
     },
     capabilities: (): Effect.Effect<EngineCapabilities> =>
       Effect.succeed(createCapabilitiesFixture()),
+    /**
+     * Supplies the simulated engine stream.
+     * @return {Stream.Stream<EngineJob, EngineGatewayError>} Fixture updates.
+     */
+    observe: () => Stream.empty,
     poll: (): Effect.Effect<EngineJob> => Effect.succeed(impossibleJob),
     submit: (): Effect.Effect<EngineSubmission> =>
       Effect.succeed({ id: "unused" }),

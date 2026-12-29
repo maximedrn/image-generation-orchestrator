@@ -13,8 +13,8 @@ import type {
 import {
   JobImageReferenceSchema,
   JobStrengthSchema,
-} from "@app/modules/jobs/job-conditioning.schema";
-import { JobCommonFields } from "@app/modules/jobs/job-sampling.schema";
+} from "@app/modules/jobs/request/job-conditioning.schema";
+import { JobCommonFields } from "@app/modules/jobs/request/job-sampling.schema";
 import { Predicate, Schema } from "effect";
 
 /** Effect Schema for a persisted job status. */
@@ -26,13 +26,7 @@ const JobStatusSchema: Schema.Schema<JobStatusValue> = Schema.Literal(
   JobStatus.succeeded,
 );
 
-/**
- * Generation conditioned on the prompt alone.
- *
- * `mode` is optional on this member only, which is what keeps the contract
- * backwards compatible: a body written before modes existed, and every request
- * already sitting in the durable queue, still decodes as text-to-image.
- */
+/** Generation conditioned on the prompt alone. */
 const TextToImageRequestSchema: Schema.Schema<TextToImageRequest> =
   Schema.Struct({
     ...JobCommonFields,
@@ -74,12 +68,10 @@ const JobCreateRequestSchema: Schema.Schema<
   InpaintRequestSchema,
   TextToImageRequestSchema,
 ).pipe(
+  Schema.annotations({ parseOptions: { onExcessProperty: "error" } }),
   Schema.filter((request: JobCreateRequest): boolean | string => {
     if (Predicate.isUndefined(request.controlNets)) return true;
     if (request.mode !== JobMode.inpaint) return JobMessage.controlNetsMode;
-    if (Predicate.isNotUndefined(request.controlNet)) {
-      return JobMessage.controlNetsConflict;
-    }
     return (
       Predicate.isUndefined(request.hires) ||
       JobMessage.controlNetsHiresConflict

@@ -2,8 +2,8 @@ import { ConfigService } from "@app/core/config/config.service";
 import type { DatabaseError } from "@app/core/errors/error.types";
 import { EffectConcurrency } from "@app/core/runtime/runtime.constants";
 import { ServiceTag } from "@app/core/runtime/service.constants";
-import { InputRepository } from "@app/infrastructure/database/repository/input-repository.service";
-import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { InputRepository } from "@app/infrastructure/database/repository/inputs/input-repository.service";
+import { JobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import {
   DispatcherMessage,
   DispatcherRecoveryScope,
@@ -13,6 +13,7 @@ import type { DispatcherShape } from "@app/infrastructure/dispatcher/dispatcher.
 import type { DispatcherWorkerDependencies } from "@app/infrastructure/dispatcher/dispatcher.types";
 import {
   type DispatcherRecoveryScopeValue,
+  reconcileRunningJobs,
   recoverRunningJobs,
 } from "@app/infrastructure/dispatcher/stages/dispatcher-recovery.service";
 import { safeCollectExpiredInputs } from "@app/infrastructure/dispatcher/stages/dispatcher-retention.service";
@@ -24,7 +25,12 @@ import { EnginePool } from "@app/infrastructure/engine/pool/engine-pool.service"
 import { InputStorage } from "@app/infrastructure/storage/input-storage.service";
 import { ResultStorage } from "@app/infrastructure/storage/storage.service";
 import type { Job, QueuedJobHead } from "@app/modules/jobs/job.types";
-import { Duration, Effect, Option, Schedule } from "effect";
+import {
+  changesFrom,
+  runWhenDue,
+  watchQueue,
+} from "@app/modules/jobs/job-changes";
+import { Duration, Effect, Option, Schedule, Stream } from "effect";
 
 /**
  * Claims and forks at most one queued job during a scheduler iteration.
@@ -45,11 +51,16 @@ const dispatchOne = (
     const leaseUntil: string = yield* createLeaseDeadline(
       dependencies.config.queue.leaseSeconds,
     );
-    const claimedOption: Option.Option<Job> =
-      yield* dependencies.repository.claim(
+    const claimedOption: Option.Option<Job> = yield* dependencies.repository
+      .claim(
         headOption.value.id,
         leaseUntil,
         dependencies.config.queue.maxRunningJobs,
+      )
+      .pipe(
+        Effect.onError(() =>
+          dependencies.pool.release(reservationOption.value.engine.id),
+        ),
       );
     if (Option.isNone(claimedOption)) {
       yield* dependencies.pool.release(reservationOption.value.engine.id);
@@ -106,8 +117,8 @@ const safeRecoverRunningJobs = (
 /**
  * Builds the long-lived dispatcher implementation.
  *
- * Both loops are plain effects driven by an explicit `Schedule`, so their
- * cadence is data rather than hand-rolled sleep/recurse plumbing.
+ * Admission and available capacity wake the queue. Lease repair and
+ * retention have separate lifetimes.
  *
  * @param {DispatcherWorkerDependencies} dependencies - Captured services.
  * @returns {DispatcherShape} Long-running dispatcher implementation.
@@ -115,27 +126,43 @@ const safeRecoverRunningJobs = (
 const createDispatcher = (
   dependencies: DispatcherWorkerDependencies,
 ): DispatcherShape => {
-  const dispatchLoop: Effect.Effect<number> = safeDispatchOne(
-    dependencies,
-  ).pipe(
-    Effect.repeat(
-      Schedule.spaced(
-        Duration.millis(dependencies.config.queue.pollIntervalMs),
-      ),
+  const dispatchLoop: Effect.Effect<void> = changesFrom(watchQueue).pipe(
+    Stream.runForEach(
+      (): Effect.Effect<void> =>
+        dispatchOne(dependencies).pipe(
+          Effect.tapError(
+            (error: DatabaseError): Effect.Effect<void> =>
+              Effect.logError(DispatcherMessage.iterationFailed, {
+                errorTag: error._tag,
+              }),
+          ),
+          Effect.retry(
+            Schedule.spaced(
+              Duration.millis(dependencies.config.queue.pollIntervalMs),
+            ),
+          ),
+          Effect.orDie,
+        ),
     ),
   );
-  const recoveryLoop: Effect.Effect<number> = safeRecoverRunningJobs(
-    dependencies,
-    DispatcherRecoveryScope.expiredOnly,
+  const recoveryLoop: Effect.Effect<void> = runWhenDue(
+    reconcileRunningJobs(dependencies, DispatcherRecoveryScope.expiredOnly),
   ).pipe(
-    Effect.repeat(
+    Effect.tapError(
+      (error: DatabaseError): Effect.Effect<void> =>
+        Effect.logError(DispatcherMessage.recoveryFailed, {
+          errorTag: error._tag,
+          scope: DispatcherRecoveryScope.expiredOnly,
+        }),
+    ),
+    Effect.retry(
       Schedule.spaced(
         Duration.seconds(dependencies.config.queue.recoveryIntervalSeconds),
       ),
     ),
+    Effect.orDie,
   );
-  // Retention rides the recovery cadence rather than a setting of its own: both
-  // are housekeeping passes whose only requirement is that they run regularly.
+  // Retention is scheduled separately from lease recovery.
   const retentionLoop: Effect.Effect<number> = safeCollectExpiredInputs(
     dependencies,
   ).pipe(

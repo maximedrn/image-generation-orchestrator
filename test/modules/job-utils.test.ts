@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-
 import { JobMode, JobStatus } from "@app/modules/jobs/job.constants";
 import type { JobCreateRequest } from "@app/modules/jobs/job.types";
 import {
@@ -12,6 +11,7 @@ import {
   JobRequestFixture,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
+import { TestControlStrength } from "@test/fixtures/test.constants";
 
 describe("job utilities", (): void => {
   test("computes deterministic queue cost", (): void => {
@@ -44,9 +44,16 @@ describe("job utilities", (): void => {
   test("collects every referenced image once, in a stable order", (): void => {
     const request: JobCreateRequest = {
       ...JobRequestFixture,
-      controlNet: { image: { imageId: TestIdentifier.mask } },
+      controlNets: [
+        {
+          image: { imageId: TestIdentifier.mask },
+          model: TestIdentifier.controlNet,
+          strength: TestControlStrength.standard,
+        },
+      ],
       image: { imageId: TestIdentifier.image },
-      mode: JobMode.imageToImage,
+      mask: { imageId: TestIdentifier.mask },
+      mode: JobMode.inpaint,
       referenceImages: [{ imageId: TestIdentifier.image }],
     };
     expect(referencedImageIds(request)).toEqual([

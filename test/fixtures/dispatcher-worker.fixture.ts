@@ -4,7 +4,7 @@ import type {
 } from "@app/core/config/config.types";
 import { StorageError } from "@app/core/errors/error.types";
 import type { DatabaseServiceShape } from "@app/infrastructure/database/database.types";
-import { createJobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { createJobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import type { DispatcherWorkerDependencies } from "@app/infrastructure/dispatcher/dispatcher.types";
 import { EngineJobStatus } from "@app/infrastructure/engine/engine.constants";
 import type {
@@ -50,10 +50,16 @@ import {
   TestRemoteJobId,
   TestTempRoot,
 } from "@test/fixtures/test.constants";
-import { Effect, Option } from "effect";
+import { Effect, Option, Stream } from "effect";
 
 /** Remote identifier every scripted gateway hands back on submission. */
 const RemoteJobId: string = TestRemoteJobId.dispatch;
+
+/** Script counts used by the fake engine transport. */
+const GatewayCount = {
+  empty: 0,
+  frame: 1,
+} as const;
 
 /** Upstream calls a scenario can assert on after the worker settles. */
 interface GatewayCalls {
@@ -125,11 +131,32 @@ const createScriptedGateway = (
     },
     capabilities: (): Effect.Effect<EngineCapabilities, EngineGatewayError> =>
       Effect.succeed(createCapabilitiesFixture()),
-    poll: (): Effect.Effect<EngineJob, EngineGatewayError> => {
-      const response: EngineJob = nextResponse(calls.poll + calls.cancel);
-      calls.poll += 1;
-      return Effect.succeed(response);
-    },
+    /**
+     * Supplies the simulated engine stream.
+     * @return {Stream.Stream<EngineJob, EngineGatewayError>} Fixture updates.
+     */
+    observe: (): Stream.Stream<EngineJob> =>
+      Stream.fromIterable(
+        script.responses.length > GatewayCount.empty
+          ? script.responses
+          : [completedRemoteJob()],
+      ).pipe(
+        Stream.tap(() =>
+          Effect.sync((): void => {
+            calls.poll += 1;
+          }),
+        ),
+      ),
+    /**
+     * Supplies one scripted snapshot and records the request.
+     * @return {Effect.Effect<EngineJob>} The next scripted state.
+     */
+    poll: (): Effect.Effect<EngineJob> =>
+      Effect.sync((): EngineJob => {
+        const response: EngineJob = nextResponse(calls.poll + calls.cancel);
+        calls.poll += GatewayCount.frame;
+        return response;
+      }),
     submit: (): Effect.Effect<EngineSubmission, EngineGatewayError> => {
       calls.submit += 1;
       return Option.match(Option.fromNullable(script.submitError), {

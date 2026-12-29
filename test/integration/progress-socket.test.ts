@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { HttpHeader } from "@app/core/http/http.constants";
-import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { JobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import { JobStatus, OutputMimeType } from "@app/modules/jobs/job.constants";
 import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
 import type { Job, JobResponse } from "@app/modules/jobs/job.types";
@@ -9,10 +9,12 @@ import {
   ProgressEventType,
 } from "@app/modules/jobs/progress/progress.constants";
 import type { ProgressFrame } from "@app/modules/jobs/progress/progress.types";
+import { HttpStatus } from "@nestjs/common";
 import {
   type ApiApp,
   AuthHeader,
   closeApiApps,
+  createFixturePng,
   listenApiApp,
   openApiApp,
 } from "@test/fixtures/api-app.fixture";
@@ -39,33 +41,6 @@ const OpenApps: ApiApp[] = [];
 const AmpleCapacity: number = 4;
 
 afterEach((): Promise<void> => closeApiApps(OpenApps));
-
-/**
- * Streams a valid PNG header slowly enough to still be arriving later.
- *
- * The upload route buffers the whole body, so a body that has not finished
- * arriving is a request the server is still answering -- which is what the
- * shutdown drain has to wait for.
- *
- * @returns {ReadableStream<Uint8Array>} Header bytes, in two delayed parts.
- */
-const slowPngBody = (): ReadableStream<Uint8Array> => {
-  const png: Uint8Array = new Uint8Array(24);
-  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
-  const view: DataView = new DataView(png.buffer);
-  view.setUint32(16, 512);
-  view.setUint32(20, 512);
-  return new ReadableStream<Uint8Array>({
-    async start(
-      controller: ReadableStreamDefaultController<Uint8Array>,
-    ): Promise<void> {
-      controller.enqueue(png.slice(0, 8));
-      await Bun.sleep(250);
-      controller.enqueue(png.slice(8));
-      controller.close();
-    },
-  });
-};
 
 /**
  * Boots one application on a real port.
@@ -277,7 +252,14 @@ describe("job progress over a websocket", (): void => {
     // shutdown waits for the ordinary ones first. Without that wait the price
     // of anyone having opened a progress socket would be that every request
     // in flight at deploy time is reset.
-    const baseUrl: string = await openListeningApp();
+    const arrived: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const release: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const baseUrl: string = await listenApiApp(
+      await openApiApp(OpenApps, {}, (): Promise<void> => {
+        arrived.resolve();
+        return release.promise;
+      }),
+    );
     const jobId: string = await admitJob(0);
     const repository: JobRepositoryShape = await repositoryOf(0);
     await Effect.runPromise(
@@ -292,26 +274,24 @@ describe("job progress over a websocket", (): void => {
       (candidate: ProgressFrame): boolean =>
         candidate.type === ProgressEventType.started,
     );
-    // A real route held open by a body that arrives in two parts, so the
-    // request is genuinely mid-flight rather than merely queued.
+    const entry: ApiApp | undefined = OpenApps[0];
+    if (Predicate.isUndefined(entry)) throw new Error("no application is open");
     const upload: Promise<Response> = fetch(
       `${baseUrl}${TestRoute.imageCollection}`,
       {
-        body: slowPngBody(),
-        duplex: "half",
+        body: createFixturePng(),
         headers: {
           ...AuthHeader,
           [HttpHeader.contentType]: OutputMimeType.png,
         },
         method: TestHttpMethod.post,
-      } as RequestInit,
+      },
     );
-    await Bun.sleep(60);
-    const entry: ApiApp | undefined = OpenApps[0];
-    if (Predicate.isUndefined(entry)) throw new Error("no application is open");
-    await entry.app.close();
-    const answered: Response = await upload;
-    expect(answered.status).toBe(201);
+    await arrived.promise;
+    const closed: Promise<void> = entry.app.close();
+    release.resolve();
+    expect((await upload).status).toBe(HttpStatus.CREATED);
+    await closed;
   });
 
   test("what it reports is what the row says, not what it inferred", async (): Promise<void> => {

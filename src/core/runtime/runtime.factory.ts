@@ -8,9 +8,9 @@ import type {
 import { RateLimiter } from "@app/core/security/rate-limit.service";
 import { SecurityService } from "@app/core/security/security.service";
 import { DatabaseService } from "@app/infrastructure/database/database.service";
-import { CallbackRepository } from "@app/infrastructure/database/repository/callback-repository.service";
-import { InputRepository } from "@app/infrastructure/database/repository/input-repository.service";
-import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { CallbackRepository } from "@app/infrastructure/database/repository/callbacks/callback-repository.service";
+import { InputRepository } from "@app/infrastructure/database/repository/inputs/input-repository.service";
+import { JobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import { Dispatcher } from "@app/infrastructure/dispatcher/dispatcher.service";
 import { EngineCatalog } from "@app/infrastructure/engine/catalog/engine-catalog.service";
 import { EngineGateway } from "@app/infrastructure/engine/engine.service";

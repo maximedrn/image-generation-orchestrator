@@ -1,10 +1,16 @@
-import { ModelFeature } from "@app/core/config/config.constants";
+import {
+  ModelAssetFile,
+  ModelFamily,
+  ModelFeature,
+} from "@app/core/config/config.constants";
 import type {
   EngineConfig,
   ModelConfig,
   ModelFeatureValue,
   PlatformConfig,
 } from "@app/core/config/config.types";
+import type { ModelAsset } from "@app/core/config/schema/model-assets.schema";
+import { sdxlControlSuffix } from "@app/infrastructure/engine/catalog/control-net.mapping";
 import type {
   EngineCapabilities,
   EngineFeatureValue,
@@ -60,6 +66,33 @@ const capabilitiesForModel = (
   );
 
 /**
+ * Exposes logical guide names for the checkpoint family.
+ * @param {ModelConfig} model - Public model configuration.
+ * @param {ModelAsset | undefined} checkpoint - Physical model weights.
+ * @param {readonly string[]} assets - Physical ControlNet identifiers.
+ * @return {readonly string[]} Guide identifiers accepted by this model.
+ */
+const controlNetNames = (
+  model: ModelConfig,
+  checkpoint: ModelAsset | undefined,
+  assets: readonly string[],
+): readonly string[] => {
+  const xl: boolean = model.family === ModelFamily.sdxl;
+  const suffix: string = sdxlControlSuffix(checkpoint);
+  return assets.flatMap((id: string): readonly string[] => {
+    if (xl) {
+      return id.endsWith(suffix)
+        ? [id.slice(ModelAssetFile.nameStart, -suffix.length)]
+        : [];
+    }
+    return id.endsWith(ModelAssetFile.sdxlSuffix) ||
+      id.endsWith(ModelAssetFile.sdxlMixedSuffix)
+      ? []
+      : [id];
+  });
+};
+
+/**
  * Builds the public view of one model alias.
  *
  * @param {PlatformConfig} config - Runtime limits and engine registry.
@@ -84,7 +117,11 @@ const toModelView = (
   return {
     available: Option.isSome(capabilities),
     controlNetModels: model.features.includes(ModelFeature.multiControlNet)
-      ? (known?.controlNetModels ?? [])
+      ? controlNetNames(
+          model,
+          config.modelSource.assets?.checkpoints[id],
+          known?.controlNetModels ?? [],
+        )
       : [],
     features: model.features,
     id,

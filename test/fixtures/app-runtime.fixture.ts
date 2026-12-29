@@ -31,7 +31,7 @@ import {
   TestRemoteJobId,
   TestTempRoot,
 } from "@test/fixtures/test.constants";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Stream } from "effect";
 
 /** Remote identifier the fake engine hands back for every submission. */
 const FakeRemoteJobId: string = TestRemoteJobId.endToEnd;
@@ -52,7 +52,7 @@ interface EngineBehaviour {
 
 /** Capabilities the fake engine reports unless a scenario narrows them. */
 const FakeEngineFeatures: readonly EngineFeatureValue[] = [
-  EngineFeature.controlNet,
+  EngineFeature.multiControlNet,
   EngineFeature.hires,
   EngineFeature.imageToImage,
   EngineFeature.inpaint,
@@ -94,7 +94,7 @@ const createFakeGatewayLayer = (
       behaviour.capabilitiesHang
         ? Effect.never
         : Effect.succeed({
-            controlNetModels: [],
+            controlNetModels: [TestIdentifier.controlNet],
             features: FakeEngineFeatures,
             loras: behaviour.loras ?? [
               {
@@ -108,6 +108,11 @@ const createFakeGatewayLayer = (
             supportsImageGeneration: behaviour.supportsImageGeneration ?? true,
             upscalers: [],
           }),
+    /**
+     * Supplies the simulated engine stream.
+     * @return {Stream.Stream<EngineJob, EngineGatewayError>} Fixture updates.
+     */
+    observe: () => Stream.empty,
     poll: (): Effect.Effect<EngineJob, EngineGatewayError> =>
       Effect.succeed(terminalJob),
     submit: (): Effect.Effect<EngineSubmission, EngineGatewayError> =>

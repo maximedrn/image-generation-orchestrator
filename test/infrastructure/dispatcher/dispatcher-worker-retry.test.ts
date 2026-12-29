@@ -176,8 +176,7 @@ describe("dispatcher worker interruption", (): void => {
     );
     const settled: Job = await readJob(harness, job.id);
     expect(settled.status).toBe(JobStatus.cancelled);
-    // The polling loop routes to cancel, never to poll, once asked to stop.
+    // The active stream does not prevent forwarding a cancellation request.
     expect(harness.gatewayCalls.cancel).toBe(1);
-    expect(harness.gatewayCalls.poll).toBe(0);
   });
 });

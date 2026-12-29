@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { EngineGenerationRequest } from "@app/infrastructure/engine/engine.types";
-import type { StableDiffusionImageGenerationRequest } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.types";
-import { toStableDiffusionImageGenerationRequest } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion-request.utils";
+import { toStableDiffusionImageGenerationRequest } from "@app/infrastructure/engine/stable-diffusion/mapping/request.mapping";
+import type { StableDiffusionImageGenerationRequest } from "@app/infrastructure/engine/stable-diffusion/protocol/native.types";
 import { JobDefault, JobMode } from "@app/modules/jobs/job.constants";
 import { createGenerationFixture } from "@test/fixtures/engine.fixture";
 import {
@@ -63,15 +63,11 @@ describe("native conditioning mapping", (): void => {
 
   // The modifiers are orthogonal to the mode: this is the combination the
   // request union exists to make expressible in one call.
-  test("combines image-to-image with control net, loras and hires", (): void => {
+  test("combines image-to-image with LoRAs and hires", (): void => {
     const generation: EngineGenerationRequest = createGenerationFixture(
       {
         ...JobRequestFixture,
         clipSkip: 2,
-        controlNet: {
-          image: { imageId: TestIdentifier.mask },
-          strength: 0.9,
-        },
         guidance: { distilled: 3.5, image: 1.5 },
         hires: { denoisingStrength: 0.4, steps: 15 },
         image: { imageId: TestIdentifier.image },
@@ -87,8 +83,6 @@ describe("native conditioning mapping", (): void => {
     const native: StableDiffusionImageGenerationRequest =
       toStableDiffusionImageGenerationRequest(generation);
     expect(native.init_image).toBe(TestImagePayload.hello);
-    expect(native.control_image).toBe(TestImagePayload.short);
-    expect(native.control_strength).toBe(0.9);
     expect(native.clip_skip).toBe(2);
     expect(native.lora).toEqual([
       { multiplier: 0.8, path: "loras/detail.safetensors" },

@@ -10,7 +10,6 @@ const EngineHealth = {
 
 /** Provider-neutral capabilities an engine reports about its loaded weights. */
 const EngineFeature = {
-  controlNet: CapabilityWord.controlNet,
   hires: CapabilityWord.hires,
   imageToImage: CapabilityWord.imageToImage,
   inpaint: CapabilityWord.inpaint,
@@ -32,6 +31,7 @@ const EngineJobStatus = {
 /** Numeric engine constants kept out of orchestration code. */
 const EngineNumeric = {
   defaultSeed: -1,
+  noCooldownDelay: 0,
   zeroRunning: 0,
 } as const;
 

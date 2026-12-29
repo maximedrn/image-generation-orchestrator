@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { SchemaParseOption } from "@app/core/runtime/runtime.constants";
 import { JobMode } from "@app/modules/jobs/job.constants";
-import { JobCreateRequestSchema } from "@app/modules/jobs/job.schema";
 import type { JobCreateRequest } from "@app/modules/jobs/job.types";
 import { jobMode } from "@app/modules/jobs/job.utils";
+import { JobCreateRequestSchema } from "@app/modules/jobs/request/job.schema";
 import { JobRequestFixture } from "@test/fixtures/platform.fixture";
 import { Effect, Either, Schema } from "effect";
 
@@ -28,9 +28,7 @@ const decode = (
   );
 
 describe("generation request decoding", (): void => {
-  // The queue holds bodies written against the previous contract, and the
-  // repository decodes them with this very schema on every read.
-  test("accepts a body written before modes existed", async (): Promise<void> => {
+  test("uses text-to-image when a job only has a prompt", async (): Promise<void> => {
     const outcome: Either.Either<JobCreateRequest, unknown> =
       await decode(JobRequestFixture);
     expect(Either.isRight(outcome)).toBe(true);
@@ -56,11 +54,10 @@ describe("generation request decoding", (): void => {
     expect(Either.isLeft(outcome)).toBe(true);
   });
 
-  test("accepts every modifier alongside an image-to-image request", async (): Promise<void> => {
+  test("accepts image-to-image modifiers together", async (): Promise<void> => {
     const outcome: Either.Either<JobCreateRequest, unknown> = await decode({
       ...JobRequestFixture,
       clipSkip: 2,
-      controlNet: { image: { imageId: "img_2" }, strength: 0.9 },
       guidance: { distilled: 3.5, image: 1.5 },
       hires: { denoisingStrength: 0.4, scale: 2, steps: 15 },
       image: { imageId: "img_1" },

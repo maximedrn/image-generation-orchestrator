@@ -3,7 +3,7 @@ import {
   EngineBusyError,
   EngineJobNotFoundError,
 } from "@app/core/errors/error.types";
-import { pollRemoteJob } from "@app/infrastructure/dispatcher/stages/dispatcher-poll.service";
+import { observeRemoteJob } from "@app/infrastructure/dispatcher/stages/dispatcher-observe.service";
 import { EngineJobStatus } from "@app/infrastructure/engine/engine.constants";
 import type { EngineGatewayError } from "@app/infrastructure/engine/engine.interface";
 import type { EngineJob } from "@app/infrastructure/engine/engine.types";
@@ -16,7 +16,7 @@ import {
   RemoteJobId,
   type WorkerHarness,
 } from "@test/fixtures/dispatcher-worker.fixture";
-import { Effect, Option } from "effect";
+import { Effect, Option, Stream } from "effect";
 
 /** Harnesses opened by the running test. */
 const OpenHarnesses: WorkerHarness[] = [];
@@ -42,7 +42,7 @@ afterEach((): void => {
 });
 
 describe("engine declining a cancellation", (): void => {
-  test("keeps polling without faulting an engine that cannot interrupt yet", async (): Promise<void> => {
+  test("retries cancellation without faulting an engine that needs more time", async (): Promise<void> => {
     const harness: WorkerHarness = openHarness({
       script: { responses: [completedRemoteJob()] },
     });
@@ -58,7 +58,7 @@ describe("engine declining a cancellation", (): void => {
     await Effect.runPromise(harness.repository.requestCancellation(job.id));
     let refusals = 0;
     await Effect.runPromise(
-      pollRemoteJob(
+      observeRemoteJob(
         job,
         {
           consecutiveFailures: 0,
@@ -86,6 +86,11 @@ describe("engine declining a cancellation", (): void => {
                     status: EngineJobStatus.cancelled,
                   });
             },
+            /**
+             * Supplies the simulated engine stream.
+             * @return {Stream.Stream<EngineJob, EngineGatewayError>} Events.
+             */
+            observe: () => Stream.never,
           },
         },
       ),
@@ -121,7 +126,7 @@ describe("engine declining a cancellation", (): void => {
     );
     if (Option.isNone(cancelled)) throw new Error("fixture job disappeared");
     await Effect.runPromise(
-      pollRemoteJob(
+      observeRemoteJob(
         cancelled.value,
         {
           consecutiveFailures: 0,
@@ -139,6 +144,11 @@ describe("engine declining a cancellation", (): void => {
                   message: "engine no longer knows this remote job",
                 }),
               ),
+            /**
+             * Supplies the simulated engine stream.
+             * @return {Stream.Stream<EngineJob, EngineGatewayError>} Events.
+             */
+            observe: () => Stream.never,
           },
         },
       ),

@@ -11,7 +11,7 @@ import {
   decodeOptionalJobRow,
   runDatabase,
   toJobResult,
-} from "@app/infrastructure/database/repository/job-repository.helpers";
+} from "@app/infrastructure/database/repository/jobs/job-repository.helpers";
 import { JobStatus } from "@app/modules/jobs/job.constants";
 import type {
   Job,

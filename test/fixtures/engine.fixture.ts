@@ -19,7 +19,7 @@ import { Effect, Option } from "effect";
 
 /** Every capability a fake engine reports unless a scenario narrows them. */
 const FullEngineFeatures: readonly EngineFeatureValue[] = [
-  EngineFeature.controlNet,
+  EngineFeature.multiControlNet,
   EngineFeature.hires,
   EngineFeature.imageToImage,
   EngineFeature.inpaint,

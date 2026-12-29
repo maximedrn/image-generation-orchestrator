@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { DatabaseServiceShape } from "@app/infrastructure/database/database.types";
-import { createJobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { createJobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import { JobStatus } from "@app/modules/jobs/job.constants";
 import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
 import type { Job } from "@app/modules/jobs/job.types";

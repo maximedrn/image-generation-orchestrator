@@ -4,6 +4,7 @@ import type {
   EngineConfig,
   PlatformConfig,
 } from "@app/core/config/config.types";
+
 import { EngineFeature } from "@app/infrastructure/engine/engine.constants";
 import type { EngineGatewayError } from "@app/infrastructure/engine/engine.interface";
 import type {
@@ -11,6 +12,7 @@ import type {
   EngineGenerationRequest,
   EngineSubmission,
 } from "@app/infrastructure/engine/engine.types";
+import { toEngineCapabilities } from "@app/infrastructure/engine/stable-diffusion/mapping/response.mapping";
 import {
   StableDiffusionEndpoint,
   StableDiffusionFeature,
@@ -18,22 +20,31 @@ import {
   StableDiffusionJobKind,
   StableDiffusionJobStatus,
   StableDiffusionMessage,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.constants";
+} from "@app/infrastructure/engine/stable-diffusion/protocol/native.constants";
 import { submitStableDiffusionJob } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.service";
-import { toEngineCapabilities } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.utils";
+import { requiredFeatures } from "@app/modules/jobs/admission/job-capability.helpers";
+import { validateImages } from "@app/modules/jobs/admission/job-image.helpers";
+import { validateSelections } from "@app/modules/jobs/admission/job-selection.helpers";
 import { JobMessage, JobMode } from "@app/modules/jobs/job.constants";
-import { JobCreateRequestSchema } from "@app/modules/jobs/job.schema";
 import type {
-  InpaintRequest,
   JobControlNetSelection,
-  JobControlNets,
   JobCreateRequest,
 } from "@app/modules/jobs/job.types";
 import { referencedImageIds } from "@app/modules/jobs/job.utils";
-import { requiredFeatures } from "@app/modules/jobs/job-capability.helpers";
-import { validateImages } from "@app/modules/jobs/job-image.helpers";
-import { validateSelections } from "@app/modules/jobs/job-selection.helpers";
+import { JobCreateRequestSchema } from "@app/modules/jobs/request/job.schema";
 import { FetchHttpClient, HttpClient } from "@effect/platform";
+import {
+  BaseRequest,
+  Guide,
+  Guides,
+  Images,
+  MultiRequest,
+  NativeModel,
+  Registered,
+  type SdxlCase,
+  SdxlCases,
+  TestValue,
+} from "@test/fixtures/control-net.fixture";
 import {
   createGenerationFixture,
   createModelViewFixture,
@@ -46,7 +57,6 @@ import {
   createInputImageFixture,
   createPlatformConfigFixture,
   getFirstEngineFixture,
-  JobRequestFixture,
 } from "@test/fixtures/platform.fixture";
 import { TestRemoteJobId, TestTempRoot } from "@test/fixtures/test.constants";
 import { Effect, Predicate, Schema } from "effect";
@@ -60,47 +70,6 @@ const decode: (input: unknown) => JobCreateRequest = Schema.decodeUnknownSync(
   JobCreateRequestSchema,
 );
 
-/** Input guides, including one model used again with a different image. */
-const Guide = {
-  clothing: { image: { imageId: "clothing" }, model: "depth", strength: 0 },
-  depth: { image: { imageId: "depth" }, model: "depth", strength: 0.3 },
-  edge: { image: { imageId: "edge" }, model: "softedge", strength: 0.4 },
-  pose: { image: { imageId: "pose" }, model: "openpose", strength: 0.6 },
-} as const;
-
-/** Caller order deliberately differs from the engine catalog order. */
-const Guides: JobControlNets = [
-  { ...Guide.depth, promptPriority: true },
-  { ...Guide.pose, promptPriority: false },
-  Guide.edge,
-  Guide.clothing,
-];
-
-/** Trusted model IDs the fixture engine has registered. */
-const Registered = ["softedge", "depth", "openpose"] as const;
-
-/** Existing inpaint workflow using reduced denoising. */
-const BaseRequest: InpaintRequest = {
-  ...JobRequestFixture,
-  image: { imageId: "source" },
-  mask: { imageId: "mask" },
-  mode: JobMode.inpaint,
-  strength: 0.55,
-} as const;
-
-/** One request applying every guide. */
-const MultiRequest: InpaintRequest = { ...BaseRequest, controlNets: Guides };
-
-/** Input assets resolved by the dispatcher. */
-const Images: Readonly<Record<string, string>> = {
-  clothing: "clothing-payload",
-  depth: "depth-payload",
-  edge: "edge-payload",
-  mask: "mask-payload",
-  pose: "pose-payload",
-  source: "init-payload",
-} as const;
-
 /** Complete native accepted response. */
 const Acknowledgement = {
   created: 1,
@@ -108,17 +77,6 @@ const Acknowledgement = {
   kind: StableDiffusionJobKind.imageGeneration,
   poll_url: `${StableDiffusionEndpoint.jobs}/${TestRemoteJobId.adapter}`,
   status: StableDiffusionJobStatus.queued,
-} as const;
-
-/** Request positions and invalid input used in the checks. */
-const TestValue = {
-  invalidStrength: 2,
-  legacySubmission: 1,
-  multiSubmission: 0,
-  port: 0,
-  restrictedBytes: 8,
-  restrictedPixels: 262_144,
-  submissions: 2,
 } as const;
 
 /** Local test servers closed after their last assertion. */
@@ -166,7 +124,6 @@ describe("stable-diffusion.cpp multi-ControlNet", (): void => {
       depth.image.imageId,
       pose.image.imageId,
       edge.image.imageId,
-      Guide.clothing.image.imageId,
     ]);
     expect(requiredFeatures(request)).toContain(ModelFeature.multiControlNet);
     expect(
@@ -203,22 +160,18 @@ describe("stable-diffusion.cpp multi-ControlNet", (): void => {
     ).toThrow();
   });
 
-  test("maps the native capability independently of the old single control", (): void => {
+  test("maps the native capability for named ControlNets", (): void => {
     const capabilities: EngineCapabilities = toEngineCapabilities({
       control_net_models: Registered,
       features_by_mode: {
         [StableDiffusionJobKind.imageGeneration]: {
-          [StableDiffusionFeature.controlImage]: true,
           [StableDiffusionFeature.controlImages]: true,
         },
       },
       output_formats_by_mode: {},
       supported_modes: [StableDiffusionJobKind.imageGeneration],
     });
-    expect(capabilities.features).toEqual([
-      EngineFeature.controlNet,
-      EngineFeature.multiControlNet,
-    ]);
+    expect(capabilities.features).toEqual([EngineFeature.multiControlNet]);
     expect(capabilities.controlNetModels).toEqual(Registered);
   });
 
@@ -309,14 +262,6 @@ describe("stable-diffusion.cpp multi-ControlNet", (): void => {
       id: TestRemoteJobId.adapter,
     });
 
-    const pose: JobControlNetSelection = Guide.pose;
-    await submit(engine, {
-      ...generation,
-      job: decode({
-        ...BaseRequest,
-        controlNet: { image: pose.image, strength: pose.strength },
-      }),
-    });
     await expect(submit(engine, { ...generation, images: {} })).rejects.toThrow(
       StableDiffusionMessage.missingControlImages,
     );
@@ -333,12 +278,55 @@ describe("stable-diffusion.cpp multi-ControlNet", (): void => {
       })),
       init_image: Images[BaseRequest.image.imageId],
       mask_image: Images[BaseRequest.mask.imageId],
+      model: {
+        models: {
+          control_net: NativeModel.sd1Control,
+          model: NativeModel.checkpoint,
+        },
+        recipe: NativeModel.sd1Recipe,
+      },
       sample_params: { sample_steps: BaseRequest.steps },
       strength: BaseRequest.strength,
     });
-    expect(submissions[TestValue.legacySubmission]).toMatchObject({
-      control_image: Images[pose.image.imageId],
-      control_strength: pose.strength,
-    });
+
+    const xl: EngineConfig = { ...engine, sdxlModels: [BaseRequest.model] };
+    /**
+     * Checks both recipes against the same captured submission stream.
+     * @param {SdxlCase} entry - Expected weights and guide suffix.
+     * @return {Promise<void>} Completed assertions.
+     */
+    const checkCatalog = async (entry: SdxlCase): Promise<void> => {
+      const target: EngineConfig = { ...xl, ...entry.overrides };
+      await submit(target, generation);
+      expect(submissions.at(TestValue.lastSubmission)).toMatchObject({
+        controls: Guides.map((guide: JobControlNetSelection): unknown => ({
+          image: Images[guide.image.imageId],
+          model: guide.model + entry.suffix,
+          strength: guide.strength,
+        })),
+        model: {
+          models: {
+            control_net: entry.control,
+            model: entry.checkpoint,
+          },
+          recipe: NativeModel.sdxlRecipe,
+        },
+      });
+      await submit(
+        target,
+        createGenerationFixture(decode(BaseRequest), { images: Images }),
+      );
+      expect(submissions.at(TestValue.lastSubmission)).toMatchObject({
+        model: {
+          models: { model: entry.checkpoint },
+          recipe: NativeModel.sdxlPlain,
+        },
+      });
+      expect(submissions.at(TestValue.lastSubmission)).not.toHaveProperty(
+        TestValue.controlsKey,
+      );
+    };
+    await checkCatalog(SdxlCases.fp16);
+    await checkCatalog(SdxlCases.mixed);
   });
 });

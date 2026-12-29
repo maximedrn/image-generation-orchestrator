@@ -1,7 +1,7 @@
 import { DispatcherMessage } from "@app/infrastructure/dispatcher/dispatcher.constants";
 import { createLeaseDeadline } from "@app/infrastructure/dispatcher/dispatcher.helpers";
 import type { DispatcherWorkerDependencies } from "@app/infrastructure/dispatcher/dispatcher.types";
-import { pollRemoteJob } from "@app/infrastructure/dispatcher/stages/dispatcher-poll.service";
+import { observeRemoteJob } from "@app/infrastructure/dispatcher/stages/dispatcher-observe.service";
 import type { ResolutionError } from "@app/infrastructure/dispatcher/stages/dispatcher-resolution.service";
 import {
   resolveJobImages,
@@ -21,6 +21,7 @@ import type {
   EngineSubmission,
 } from "@app/infrastructure/engine/engine.types";
 import type { Job } from "@app/modules/jobs/job.types";
+import { publishQueue } from "@app/modules/jobs/job-changes";
 import { Effect, Either, Option } from "effect";
 
 /**
@@ -78,12 +79,16 @@ const processClaimedJob = (
     },
   );
   return lifecycle.pipe(
-    Effect.ensuring(dependencies.pool.release(reservation.engine.id)),
+    Effect.ensuring(
+      dependencies.pool
+        .release(reservation.engine.id)
+        .pipe(Effect.zipRight(Effect.sync(publishQueue))),
+    ),
   );
 };
 
 /**
- * Resumes polling of an already-submitted remote job after dispatcher recovery.
+ * Resumes observing an already-submitted remote job after dispatcher recovery.
  *
  * @param {Job} job - Durable running platform job.
  * @param {EngineReservation} reservation - Reacquired scheduler reservation.
@@ -114,7 +119,8 @@ const resumeClaimedJob = (
         });
         return;
       }
-      yield* pollRemoteJob(
+      yield* Effect.sync(publishQueue);
+      yield* observeRemoteJob(
         job,
         { consecutiveFailures: 0, engine: reservation.engine, remoteJobId },
         dependencies,
@@ -126,7 +132,11 @@ const resumeClaimedJob = (
       (error: PostSubmissionError): Effect.Effect<void> =>
         handlePostSubmissionFailure(job, remoteJobId, error),
     ),
-    Effect.ensuring(dependencies.pool.release(reservation.engine.id)),
+    Effect.ensuring(
+      dependencies.pool
+        .release(reservation.engine.id)
+        .pipe(Effect.zipRight(Effect.sync(publishQueue))),
+    ),
   );
 };
 

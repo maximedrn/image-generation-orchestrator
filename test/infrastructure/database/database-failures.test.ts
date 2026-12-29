@@ -10,10 +10,12 @@ import type {
   DatabaseServiceShape,
   PlatformDatabase,
 } from "@app/infrastructure/database/database.types";
-import { createJobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { createJobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
 import type { Job } from "@app/modules/jobs/job.types";
 import {
+  type BlockedStorageRoot,
+  createBlockedStorageRoot,
   createJobFixture,
   createPlatformConfigFixture,
   createTestDatabase,
@@ -31,13 +33,16 @@ afterEach((): void => {
 });
 
 describe("durable storage failures", (): void => {
-  test("refuses to open a database under an read-only path", (): void => {
-    expect(
-      (): DatabaseServiceShape =>
-        openDatabase({
-          ...createPlatformConfigFixture("/proc/definitely/not/writable"),
-        }),
-    ).toThrow();
+  test("refuses to open a database below a regular file", async (): Promise<void> => {
+    const blocked: BlockedStorageRoot = await createBlockedStorageRoot();
+    await Promise.resolve()
+      .then((): void => {
+        expect(
+          (): DatabaseServiceShape =>
+            openDatabase(createPlatformConfigFixture(blocked.root)),
+        ).toThrow();
+      })
+      .finally((): Promise<void> => blocked.blocker.delete());
   });
 
   test("reports a stored request that is no longer valid JSON", async (): Promise<void> => {

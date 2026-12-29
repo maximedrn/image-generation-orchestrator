@@ -10,7 +10,7 @@ import type {
   StableDiffusionImageGenerationRequest,
   StableDiffusionLora,
   StableDiffusionSampleParams,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.types";
+} from "@app/infrastructure/engine/stable-diffusion/protocol/native.types";
 import { JobMode, OutputFormat } from "@app/modules/jobs/job.constants";
 import type {
   JobControlNetSelection,
@@ -162,8 +162,6 @@ const toNativeConditioning = (
 
 /** Native fields carrying the resolved ControlNet guide or guides. */
 interface NativeControlNet {
-  readonly control_image?: string;
-  readonly control_strength?: number;
   readonly controls?: readonly StableDiffusionControlGuide[];
 }
 
@@ -178,15 +176,7 @@ const toNativeControlNet = (
 ): NativeControlNet => {
   const job: JobCreateRequest = generation.job;
   const controls: JobControlNets | undefined = job.controlNets;
-  if (Predicate.isUndefined(controls)) {
-    return {
-      ...nativeField(
-        "control_image",
-        resolveImage(generation, job.controlNet?.image),
-      ),
-      ...nativeField("control_strength", job.controlNet?.strength),
-    };
-  }
+  if (Predicate.isUndefined(controls)) return {};
   const guides: readonly StableDiffusionControlGuide[] = controls.flatMap(
     (guide: JobControlNetSelection): readonly StableDiffusionControlGuide[] => {
       const image: string | undefined = resolveImage(generation, guide.image);

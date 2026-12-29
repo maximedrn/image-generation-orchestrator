@@ -104,12 +104,12 @@ const recoverRemoteJob = (
  *
  * @param {DispatcherWorkerDependencies} dependencies - Dispatcher dependencies.
  * @param {DispatcherRecoveryScopeValue} scope - Startup or expired-lease scope.
- * @returns {Effect.Effect<void, DatabaseError>} Recovery pass.
+ * @return {Effect.Effect<Option.Option<string>, DatabaseError>} Next deadline.
  */
-const recoverRunningJobs = (
+const reconcileRunningJobs = (
   dependencies: DispatcherWorkerDependencies,
   scope: DispatcherRecoveryScopeValue,
-): Effect.Effect<void, DatabaseError> =>
+): Effect.Effect<Option.Option<string>, DatabaseError> =>
   Effect.gen(function* recoverRunningJobsEffect() {
     const nowEpochMs: number = yield* Clock.currentTimeMillis;
     const nowIso: string = new Date(nowEpochMs).toISOString();
@@ -122,7 +122,31 @@ const recoverRunningJobs = (
       (job: Job): Effect.Effect<void> => recoverRemoteJob(job, dependencies),
       { concurrency: 1, discard: true },
     );
+    let deadline: string | undefined;
+    for (const job of jobs) {
+      const lease: string | undefined = job.leaseUntil;
+      if (lease && lease > nowIso && (!deadline || lease < deadline))
+        deadline = lease;
+    }
+    return Option.fromNullable(deadline);
   });
 
+/**
+ * Recovers running jobs during startup or after a lease expires.
+ * @param {DispatcherWorkerDependencies} dependencies - Runtime services.
+ * @param {DispatcherRecoveryScopeValue} scope - Which leases to recover.
+ * @returns {Effect.Effect<void, DatabaseError>} One recovery pass.
+ */
+const recoverRunningJobs = (
+  dependencies: DispatcherWorkerDependencies,
+  scope: DispatcherRecoveryScopeValue,
+): Effect.Effect<void, DatabaseError> =>
+  reconcileRunningJobs(dependencies, scope).pipe(Effect.asVoid);
+
 export type { DispatcherRecoveryScopeValue };
-export { recoverRemoteJob, recoverRunningJobs, shouldRecoverJob };
+export {
+  reconcileRunningJobs,
+  recoverRemoteJob,
+  recoverRunningJobs,
+  shouldRecoverJob,
+};

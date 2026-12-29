@@ -44,7 +44,7 @@ import {
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
 import { TestImagePayload, TestTempRoot } from "@test/fixtures/test.constants";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Stream } from "effect";
 
 /** Registries opened by the running test, so state never leaks between them. */
 const OpenRegistries: MemoryInputRegistry[] = [];
@@ -95,6 +95,11 @@ const createRecordingGateway = (
     Effect.die("unused"),
   capabilities: (): Effect.Effect<EngineCapabilities, EngineGatewayError> =>
     Effect.die("unused"),
+  /**
+   * Supplies the simulated engine stream.
+   * @return {Stream.Stream<EngineJob, EngineGatewayError>} Fixture updates.
+   */
+  observe: (): Stream.Stream<EngineJob> => Stream.empty,
   poll: (): Effect.Effect<EngineJob, EngineGatewayError> =>
     Effect.die("unused"),
   submit: (

@@ -9,6 +9,7 @@ import type {
   EngineImageResult,
   EngineImageResultSet,
   EngineJob,
+  EngineJobProgress,
 } from "@app/infrastructure/engine/engine.types";
 import { JobStatus } from "@app/modules/jobs/job.constants";
 import type { Job, JobResult } from "@app/modules/jobs/job.types";
@@ -252,9 +253,30 @@ const persistStorageFailure = (
     })
     .pipe(Effect.asVoid);
 
+/**
+ * Writes only progress that advanced relative to the durable job.
+ * @param {Job} job - Running platform job.
+ * @param {EngineJob} remoteJob - Decoded upstream job.
+ * @param {DispatcherWorkerDependencies} dependencies - Worker services.
+ * @return {Effect.Effect<void, DatabaseError>} Durable progress write.
+ */
+const persistProgress = (
+  job: Job,
+  remoteJob: EngineJob,
+  dependencies: DispatcherWorkerDependencies,
+): Effect.Effect<void, DatabaseError> => {
+  const progress: EngineJobProgress | undefined = remoteJob.progress;
+  return !progress ||
+    (progress.completed === job.progressStep &&
+      progress.total === job.progressSteps)
+    ? Effect.void
+    : dependencies.repository.recordProgress(job.id, progress);
+};
+
 export {
   cleanupStoredResults,
   persistCompletedJob,
+  persistProgress,
   persistRemoteCancellation,
   persistRemoteFailure,
   persistStorageFailure,

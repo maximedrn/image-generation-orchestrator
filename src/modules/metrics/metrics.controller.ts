@@ -2,7 +2,7 @@ import { HttpRoute } from "@app/core/http/http.constants";
 import type { MetricsResponse } from "@app/core/http/http.types";
 import { HttpEffectService } from "@app/core/http/http-effect.service";
 import { BearerAuthGuard } from "@app/core/security/bearer-auth.guard";
-import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { JobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import type { EnginePoolShape } from "@app/infrastructure/engine/engine.interface";
 import type { EngineView } from "@app/infrastructure/engine/engine.types";
 import { EnginePool } from "@app/infrastructure/engine/pool/engine-pool.service";

@@ -9,7 +9,8 @@ import type {
   PlatformDatabase,
   PlatformTransaction,
 } from "@app/infrastructure/database/database.types";
-import { runDatabase } from "@app/infrastructure/database/repository/job-repository.helpers";
+import { EarliestDelivery } from "@app/infrastructure/database/repository/callbacks/callback-repository-sql.constants";
+import { runDatabase } from "@app/infrastructure/database/repository/jobs/job-repository.helpers";
 import {
   DeliveryBatch,
   DeliveryState,
@@ -26,7 +27,7 @@ import { JobStatus } from "@app/modules/jobs/job.constants";
 import type { JobStatusValue } from "@app/modules/jobs/job.types";
 import { isTerminalJobStatus } from "@app/modules/jobs/job.utils";
 import { and, asc, eq, inArray, isNull, lte, or } from "drizzle-orm";
-import { Effect, Predicate } from "effect";
+import { Effect, Option, Predicate } from "effect";
 
 /** What a terminal transition knows about the job it just ended. */
 interface TerminalJob {
@@ -211,5 +212,28 @@ const toDelivery = (row: CallbackRow): CallbackDelivery => ({
   url: row.url,
 });
 
+/**
+ * Finds the first time a pending callback can be acquired by a sender.
+ * @param {PlatformDatabase} database - Typed callback storage.
+ * @return {Effect.Effect<Option.Option<string>, DatabaseError>} UTC deadline.
+ */
+const nextDeliveryDue = (
+  database: PlatformDatabase,
+): Effect.Effect<Option.Option<string>, DatabaseError> =>
+  runDatabase(DatabaseMessage.claimDueDeliveries, (): Option.Option<string> => {
+    const row: { due: string | null } | undefined = database
+      .select({ due: EarliestDelivery })
+      .from(callbackDeliveries)
+      .where(eq(callbackDeliveries.state, DeliveryState.pending))
+      .get();
+    return Option.fromNullable(row?.due);
+  });
+
 export type { TerminalJob };
-export { claimDueDeliveries, enqueueDelivery, settleDelivery, toDelivery };
+export {
+  claimDueDeliveries,
+  enqueueDelivery,
+  nextDeliveryDue,
+  settleDelivery,
+  toDelivery,
+};

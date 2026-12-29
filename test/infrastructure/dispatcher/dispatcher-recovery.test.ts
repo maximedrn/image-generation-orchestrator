@@ -5,7 +5,7 @@ import type {
 } from "@app/core/config/config.types";
 import { EngineUnavailableError } from "@app/core/errors/error.types";
 import type { DatabaseServiceShape } from "@app/infrastructure/database/database.types";
-import { createJobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { createJobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import { DispatcherRecoveryScope } from "@app/infrastructure/dispatcher/dispatcher.constants";
 import type { DispatcherWorkerDependencies } from "@app/infrastructure/dispatcher/dispatcher.types";
 import {
@@ -57,7 +57,7 @@ import {
   TestInstant,
   TestTempRoot,
 } from "@test/fixtures/test.constants";
-import { Duration, Effect, Option } from "effect";
+import { Duration, Effect, Option, Stream } from "effect";
 
 /** Mutable gateway counters used only by the recovery contract test. */
 interface GatewayCounters {
@@ -131,6 +131,14 @@ const createRecoveryGateway = (): RecoveryGatewayFixture => {
       Effect.succeed(
         createCapabilitiesFixture({ outputFormats: [OutputFormat.png] }),
       ),
+    /**
+     * Supplies the simulated engine stream.
+     * @param {EngineConfig} engine - Fixture engine.
+     * @param {string} id - Simulated native job identifier.
+     * @return {Stream.Stream<EngineJob, EngineGatewayError>} Fixture updates.
+     */
+    observe: (engine: EngineConfig, id: string) =>
+      Stream.fromEffect(gateway.poll(engine, id)),
     poll: (): Effect.Effect<EngineJob> => {
       counters.pollCalls += 1;
       return Effect.succeed(completedJob);
@@ -274,11 +282,16 @@ describe("dispatcher restart recovery", (): void => {
     const gatewayFixture: RecoveryGatewayFixture = createRecoveryGateway();
     const failingGateway: EngineGatewayShape = {
       ...gatewayFixture.gateway,
-      poll: (
+      /**
+       * Supplies the simulated engine stream.
+       * @param {EngineConfig} engine - Fixture engine.
+       * @return {Stream.Stream<EngineJob, EngineGatewayError>} Fixture updates.
+       */
+      observe: (
         engine: EngineConfig,
-      ): Effect.Effect<EngineJob, EngineUnavailableError> => {
+      ): Stream.Stream<EngineJob, EngineUnavailableError> => {
         gatewayFixture.counters.pollCalls += 1;
-        return Effect.fail(
+        return Stream.fail(
           new EngineUnavailableError({
             engineId: engine.id,
             message: "test polling outage",

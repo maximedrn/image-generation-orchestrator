@@ -10,8 +10,8 @@ import type { EngineGatewayError } from "@app/infrastructure/engine/engine.inter
 import {
   StableDiffusionHttp,
   StableDiffusionMessage,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.constants";
-import type { StableDiffusionHttpMethod } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.types";
+} from "@app/infrastructure/engine/stable-diffusion/protocol/native.constants";
+import type { StableDiffusionHttpMethod } from "@app/infrastructure/engine/stable-diffusion/protocol/native.types";
 import {
   HttpBody,
   type HttpClient,

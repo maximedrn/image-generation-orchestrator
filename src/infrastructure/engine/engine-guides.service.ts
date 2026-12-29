@@ -4,8 +4,8 @@ import { HttpSegment, ImageGuideTimeout } from "@app/core/http/http.constants";
 import {
   StableDiffusionEndpoint,
   StableDiffusionHttp,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.constants";
-import { buildStableDiffusionRequest } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.helpers";
+} from "@app/infrastructure/engine/stable-diffusion/protocol/native.constants";
+import { buildStableDiffusionRequest } from "@app/infrastructure/engine/stable-diffusion/transport/http-client";
 import {
   FetchHttpClient,
   type HttpClient,

@@ -9,7 +9,7 @@ import {
 import { ServiceTag } from "@app/core/runtime/service.constants";
 import { RateLimiter } from "@app/core/security/rate-limit.service";
 import type { RateLimiterShape } from "@app/core/security/security.interface";
-import { InputRepository } from "@app/infrastructure/database/repository/input-repository.service";
+import { InputRepository } from "@app/infrastructure/database/repository/inputs/input-repository.service";
 import type { ProbedImage } from "@app/infrastructure/storage/image-probe.helpers";
 import { probeImage } from "@app/infrastructure/storage/image-probe.helpers";
 import type { InputStorageShape } from "@app/infrastructure/storage/input-storage.interface";

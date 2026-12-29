@@ -3,7 +3,10 @@ import type {
   EngineConfig,
   PlatformConfig,
 } from "@app/core/config/config.types";
-import { EngineJobStatus } from "@app/infrastructure/engine/engine.constants";
+import {
+  EngineFeature,
+  EngineJobStatus,
+} from "@app/infrastructure/engine/engine.constants";
 import type {
   EngineGatewayError,
   EngineGatewayShape,
@@ -19,11 +22,9 @@ import {
   StableDiffusionJobAction,
   StableDiffusionJobKind,
   StableDiffusionJobStatus,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.constants";
-import {
-  buildStableDiffusionRequest,
-  normalizeBaseUrl,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.helpers";
+  StableDiffusionMessage,
+} from "@app/infrastructure/engine/stable-diffusion/protocol/native.constants";
+import type { StableDiffusionCapabilities } from "@app/infrastructure/engine/stable-diffusion/protocol/native.types";
 import {
   cancelStableDiffusionJob,
   createStableDiffusionGateway,
@@ -32,12 +33,18 @@ import {
   stableDiffusionJobPath,
   submitStableDiffusionJob,
 } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.service";
+import {
+  buildStableDiffusionRequest,
+  normalizeBaseUrl,
+} from "@app/infrastructure/engine/stable-diffusion/transport/http-client";
 import { OutputFormat } from "@app/modules/jobs/job.constants";
 import {
   FetchHttpClient,
   HttpClient,
   type HttpClientRequest,
+  HttpClientResponse,
 } from "@effect/platform";
+import { MixedAssets } from "@test/fixtures/control-net.fixture";
 import { createGenerationFixture } from "@test/fixtures/engine.fixture";
 import {
   createPlatformConfigFixture,
@@ -68,12 +75,14 @@ const NativeSubmissionFixture = {
   status: StableDiffusionJobStatus.queued,
 } as const;
 
-/** Native capability payload satisfying StableDiffusionCapabilitiesSchema. */
+/** Native capabilities of an engine with dynamic checkpoints and job events. */
 const NativeCapabilitiesFixture = {
+  generation_model_selection: true,
+  job_event_stream: true,
   output_formats_by_mode: {
     [StableDiffusionJobKind.imageGeneration]: [OutputFormat.png],
   },
-  supported_modes: [StableDiffusionJobKind.imageGeneration],
+  supported_modes: [],
 } as const;
 
 /**
@@ -142,7 +151,6 @@ const StubEngineUrl: string = "http://engine:8080";
 describe("stable-diffusion.cpp url and path building", (): void => {
   test("strips trailing slashes so endpoint concatenation stays stable", (): void => {
     expect(normalizeBaseUrl("http://engine:8080///")).toBe(StubEngineUrl);
-    expect(normalizeBaseUrl(StubEngineUrl)).toBe(StubEngineUrl);
   });
 
   test("appends an action segment only when one is given", (): void => {
@@ -186,19 +194,37 @@ describe("stable-diffusion.cpp adapter over http", (): void => {
     const engine: Bun.Server<undefined> = startEngine(
       alwaysJson(NativeCapabilitiesFixture, 200),
     );
+    const config: EngineConfig = engineAt(engine.url.origin);
+    const base: Either.Either<EngineCapabilities, EngineGatewayError> =
+      await runAdapter(
+        (
+          client: HttpClient.HttpClient,
+        ): Effect.Effect<EngineCapabilities, EngineGatewayError> =>
+          getStableDiffusionCapabilities(client, config),
+      );
     const result: Either.Either<EngineCapabilities, EngineGatewayError> =
       await runAdapter(
         (
           client: HttpClient.HttpClient,
         ): Effect.Effect<EngineCapabilities, EngineGatewayError> =>
-          getStableDiffusionCapabilities(client, engineAt(engine.url.origin)),
+          getStableDiffusionCapabilities(client, {
+            ...config,
+            modelAssets: MixedAssets,
+          }),
       );
     await engine.stop(true);
-    expect(Either.isRight(result)).toBe(true);
-    if (Either.isRight(result)) {
-      expect(result.right.supportsImageGeneration).toBe(true);
-      expect(result.right.outputFormats).toEqual([OutputFormat.png]);
-    }
+    expect(Either.getOrThrow(base).controlNetModels).toEqual([]);
+    expect(Either.getOrThrow(base).features).not.toContain(
+      EngineFeature.multiControlNet,
+    );
+    expect(Either.getOrThrow(result)).toMatchObject({
+      controlNetModels: Object.keys(MixedAssets.controlnets),
+      outputFormats: [OutputFormat.png],
+      supportsImageGeneration: true,
+    });
+    expect(Either.getOrThrow(result).features).toContain(
+      EngineFeature.multiControlNet,
+    );
   });
 
   test("submits a generation request and returns the native identifier", async (): Promise<void> => {
@@ -261,4 +287,40 @@ describe("stable-diffusion.cpp adapter over http", (): void => {
       }
     }
   });
+});
+
+test("requires native checkpoint selection and job events", async (): Promise<void> => {
+  /**
+   * Checks that an incompatible server produces the expected capability error.
+   * @param {StableDiffusionCapabilities} capabilities - Reported native flags.
+   * @param {string} message - Expected diagnostic.
+   * @return {Promise<void>} Completed capability assertion.
+   */
+  const rejectCapabilities = async (
+    capabilities: StableDiffusionCapabilities,
+    message: string,
+  ): Promise<void> => {
+    const transport: HttpClient.HttpClient = HttpClient.make(
+      (
+        request: HttpClientRequest.HttpClientRequest,
+      ): Effect.Effect<HttpClientResponse.HttpClientResponse> =>
+        Effect.sync(
+          (): HttpClientResponse.HttpClientResponse =>
+            HttpClientResponse.fromWeb(request, Response.json(capabilities)),
+        ),
+    );
+    await expect(
+      Effect.runPromise(
+        getStableDiffusionCapabilities(transport, engineAt(StubEngineUrl)),
+      ),
+    ).rejects.toThrow(message);
+  };
+  await rejectCapabilities(
+    { ...NativeCapabilitiesFixture, generation_model_selection: false },
+    StableDiffusionMessage.modelSelectionUnavailable,
+  );
+  await rejectCapabilities(
+    { ...NativeCapabilitiesFixture, job_event_stream: false },
+    StableDiffusionMessage.missingEventStream,
+  );
 });

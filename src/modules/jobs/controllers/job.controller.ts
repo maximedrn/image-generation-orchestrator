@@ -8,19 +8,19 @@ import { HttpEffectService } from "@app/core/http/http-effect.service";
 import { SchemaValidationPipe } from "@app/core/http/schema-validation.pipe";
 import { BearerAuthGuard } from "@app/core/security/bearer-auth.guard";
 import { principalDigest } from "@app/core/security/security.service";
+import { requestHash } from "@app/modules/jobs/admission/job-hashing.helpers";
 import { JobMessage } from "@app/modules/jobs/job.constants";
 import type {
   JobServiceError,
   JobServiceShape,
 } from "@app/modules/jobs/job.interface";
-import { JobCreateRequestSchema } from "@app/modules/jobs/job.schema";
 import { JobService } from "@app/modules/jobs/job.service";
 import type {
   IdempotentRequest,
   JobCreateRequest,
   JobResponse,
 } from "@app/modules/jobs/job.types";
-import { requestHash } from "@app/modules/jobs/job-hashing.helpers";
+import { JobCreateRequestSchema } from "@app/modules/jobs/request/job.schema";
 import {
   Body,
   Controller,

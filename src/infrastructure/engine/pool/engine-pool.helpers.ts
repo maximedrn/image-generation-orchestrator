@@ -23,7 +23,7 @@ type EngineReservationState = readonly [
  * Creates initial scheduler state for every configured engine.
  *
  * @param {readonly EngineConfig[]} engines - Configured engine instances.
- * @returns {ReadonlyMap<string, EngineRuntimeState>} Initial state map.
+ * @return {ReadonlyMap<string, EngineRuntimeState>} Initial state map.
  */
 const createInitialEngineState = (
   engines: readonly EngineConfig[],
@@ -49,7 +49,7 @@ const createInitialEngineState = (
  * @param {ReadonlyMap<string, EngineRuntimeState>} states - Runtime states.
  * @param {string} model - Requested public model alias.
  * @param {number} nowEpochMs - Current clock time.
- * @returns {EngineConfig | undefined} Selected engine when capacity exists.
+ * @return {EngineConfig | undefined} Selected engine when capacity exists.
  */
 const selectEngine = (
   engines: readonly EngineConfig[],
@@ -86,7 +86,7 @@ const selectEngine = (
  *
  * @param {PlatformConfig} config - Runtime configuration.
  * @param {ReadonlyMap<string, EngineRuntimeState>} states - Scheduler state.
- * @returns {readonly EngineView[]} Public engine views.
+ * @return {readonly EngineView[]} Public engine views.
  */
 const toEngineViews = (
   config: PlatformConfig,
@@ -106,54 +106,74 @@ const toEngineViews = (
   });
 
 /**
+ * Computes the next state for an existing engine.
+ *
+ * @param {EngineRuntimeState} current - Current engine state.
+ * @return {EngineRuntimeState} Next engine state.
+ */
+type EngineStateUpdate = (current: EngineRuntimeState) => EngineRuntimeState;
+
+/**
+ * Replaces the state of a known engine without mutating the scheduler snapshot.
+ *
+ * @param {ReadonlyMap<string, EngineRuntimeState>} states - Current state.
+ * @param {string} engineId - Engine identifier.
+ * @param {EngineStateUpdate} update - Transformation for an existing engine.
+ * @return {ReadonlyMap<string, EngineRuntimeState>} Updated snapshot.
+ */
+const updateEngine = (
+  states: ReadonlyMap<string, EngineRuntimeState>,
+  engineId: string,
+  update: EngineStateUpdate,
+): ReadonlyMap<string, EngineRuntimeState> => {
+  const current: Option.Option<EngineRuntimeState> = Option.fromNullable(
+    states.get(engineId),
+  );
+  if (Option.isNone(current)) return states;
+  return new Map(states).set(engineId, update(current.value));
+};
+
+/**
  * Applies one successful engine probe or request to scheduler state.
  *
  * @param {ReadonlyMap<string, EngineRuntimeState>} states - Current state.
  * @param {string} engineId - Engine identifier.
- * @returns {ReadonlyMap<string, EngineRuntimeState>} Updated immutable state.
+ * @return {ReadonlyMap<string, EngineRuntimeState>} Updated immutable state.
  */
 const recordEngineSuccess = (
   states: ReadonlyMap<string, EngineRuntimeState>,
   engineId: string,
-): ReadonlyMap<string, EngineRuntimeState> => {
-  const currentOption: Option.Option<EngineRuntimeState> = Option.fromNullable(
-    states.get(engineId),
+): ReadonlyMap<string, EngineRuntimeState> =>
+  updateEngine(
+    states,
+    engineId,
+    (current: EngineRuntimeState): EngineRuntimeState => ({
+      ...current,
+      consecutiveFailures: 0,
+      health: EngineHealth.healthy,
+      openUntilEpochMs: 0,
+    }),
   );
-  if (Option.isNone(currentOption)) return states;
-  const current: EngineRuntimeState = currentOption.value;
-  const next: Map<string, EngineRuntimeState> = new Map(states);
-  next.set(engineId, {
-    ...current,
-    consecutiveFailures: 0,
-    health: EngineHealth.healthy,
-    openUntilEpochMs: 0,
-  });
-  return next;
-};
 
 /**
  * Releases one capacity reservation without allowing a negative counter.
  *
  * @param {ReadonlyMap<string, EngineRuntimeState>} states - Current state.
  * @param {string} engineId - Engine identifier.
- * @returns {ReadonlyMap<string, EngineRuntimeState>} Updated immutable state.
+ * @return {ReadonlyMap<string, EngineRuntimeState>} Updated immutable state.
  */
 const releaseEngineReservation = (
   states: ReadonlyMap<string, EngineRuntimeState>,
   engineId: string,
-): ReadonlyMap<string, EngineRuntimeState> => {
-  const currentOption: Option.Option<EngineRuntimeState> = Option.fromNullable(
-    states.get(engineId),
+): ReadonlyMap<string, EngineRuntimeState> =>
+  updateEngine(
+    states,
+    engineId,
+    (current: EngineRuntimeState): EngineRuntimeState => ({
+      ...current,
+      running: Math.max(EngineNumeric.zeroRunning, current.running - 1),
+    }),
   );
-  if (Option.isNone(currentOption)) return states;
-  const current: EngineRuntimeState = currentOption.value;
-  const next: Map<string, EngineRuntimeState> = new Map(states);
-  next.set(engineId, {
-    ...current,
-    running: Math.max(EngineNumeric.zeroRunning, current.running - 1),
-  });
-  return next;
-};
 
 /**
  * Applies one upstream failure and opens the circuit when its threshold is met.
@@ -162,7 +182,7 @@ const releaseEngineReservation = (
  * @param {ReadonlyMap<string, EngineRuntimeState>} states - Current state.
  * @param {string} engineId - Engine identifier.
  * @param {number} nowEpochMs - Current Effect clock time.
- * @returns {ReadonlyMap<string, EngineRuntimeState>} Updated immutable state.
+ * @return {ReadonlyMap<string, EngineRuntimeState>} Updated immutable state.
  */
 const recordEngineFailure = (
   config: PlatformConfig,
@@ -208,7 +228,7 @@ const recordEngineFailure = (
  * @param {ReadonlyMap<string, EngineRuntimeState>} states - Current state.
  * @param {string} model - Requested model alias.
  * @param {number} nowEpochMs - Current Effect clock time.
- * @returns {EngineReservationState} Reservation plus updated state.
+ * @return {EngineReservationState} Reservation plus updated state.
  */
 const reserveEngine = (
   config: PlatformConfig,
@@ -245,7 +265,7 @@ const reserveEngine = (
  * @param {string} engineId - Required engine identifier.
  * @param {string} model - Requested model alias.
  * @param {number} nowEpochMs - Current Effect clock time.
- * @returns {EngineReservationState} Reservation plus updated state.
+ * @return {EngineReservationState} Reservation plus updated state.
  */
 const reserveEngineById = (
   config: PlatformConfig,

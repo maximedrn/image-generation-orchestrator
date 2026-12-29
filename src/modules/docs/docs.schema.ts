@@ -15,15 +15,15 @@ import { DocsDescription } from "@app/modules/docs/docs.constants";
 import { HealthStatus } from "@app/modules/health/health.constants";
 import type { InputImageResponse } from "@app/modules/images/image.types";
 import { OutputFormat } from "@app/modules/jobs/job.constants";
-import {
-  JobCreateRequestSchema,
-  JobStatusSchema,
-} from "@app/modules/jobs/job.schema";
 import type {
   JobProgress,
   JobResponse,
   JobResponseError,
 } from "@app/modules/jobs/job.types";
+import {
+  JobCreateRequestSchema,
+  JobStatusSchema,
+} from "@app/modules/jobs/request/job.schema";
 import type { ModelLora, ModelView } from "@app/modules/models/model.types";
 import { Schema } from "effect";
 
@@ -159,7 +159,7 @@ const ModelLoraSchema: Schema.Schema<ModelLora> = Schema.Struct({
   name: Schema.String,
 });
 
-/** Everything a client needs to compose a request against one model alias. */
+/** Everything a client needs to compose a request for one checkpoint. */
 const ModelViewSchema: Schema.Schema<ModelView> = Schema.Struct({
   available: Schema.Boolean.annotations({
     description: DocsDescription.modelAvailable,
@@ -169,7 +169,6 @@ const ModelViewSchema: Schema.Schema<ModelView> = Schema.Struct({
   }),
   features: Schema.Array(
     Schema.Literal(
-      ModelFeature.controlNet,
       ModelFeature.hires,
       ModelFeature.imageToImage,
       ModelFeature.inpaint,

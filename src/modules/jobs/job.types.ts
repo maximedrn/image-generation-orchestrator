@@ -31,12 +31,6 @@ interface JobGuidance {
   readonly image?: number;
 }
 
-/** Spatial conditioning applied through a ControlNet the engine has loaded. */
-interface JobControlNet {
-  readonly image: JobImageReference;
-  readonly strength?: number;
-}
-
 /** One model slot with an uploaded guide and conditioning strength. */
 interface JobControlNetSelection {
   readonly image: JobImageReference;
@@ -75,7 +69,6 @@ interface JobCommonRequest {
   readonly callbackUrl?: string;
   readonly cfgScale: number;
   readonly clipSkip?: number;
-  readonly controlNet?: JobControlNet;
   readonly controlNets?: JobControlNets;
   readonly count: number;
   readonly eta?: number;
@@ -242,7 +235,6 @@ export type {
   InpaintRequest,
   Job,
   JobCommonRequest,
-  JobControlNet,
   JobControlNetSelection,
   JobControlNets,
   JobCreateRequest,

@@ -22,6 +22,8 @@ import {
   type WorkerHarness,
 } from "@test/fixtures/dispatcher-worker.fixture";
 import {
+  type BlockedStorageRoot,
+  createBlockedStorageRoot,
   createJobFixture,
   createPlatformConfigFixture,
 } from "@test/fixtures/platform.fixture";
@@ -150,8 +152,9 @@ describe("result storage against a real filesystem", (): void => {
   });
 
   test("reports a write that the filesystem refuses", async (): Promise<void> => {
+    const blocked: BlockedStorageRoot = await createBlockedStorageRoot();
     const outcome: Either.Either<JobResult, StorageError> = await runStorage(
-      createPlatformConfigFixture("/proc/definitely/not/writable"),
+      createPlatformConfigFixture(blocked.root),
       (storage: ResultStorageShape): Effect.Effect<JobResult, StorageError> =>
         storage.writeBase64(
           "job-denied",
@@ -159,7 +162,7 @@ describe("result storage against a real filesystem", (): void => {
           OutputFormat.png,
           TestImagePayload.short,
         ),
-    );
+    ).finally((): Promise<void> => blocked.blocker.delete());
     expect(Either.isLeft(outcome)).toBe(true);
   });
 
@@ -210,6 +213,7 @@ describe("publication rollback", (): void => {
 
 describe("database service lifecycle", (): void => {
   test("reports a storage root it cannot create", async (): Promise<void> => {
+    const blocked: BlockedStorageRoot = await createBlockedStorageRoot();
     const outcome: Either.Either<unknown, DatabaseError> =
       await Effect.runPromise(
         Effect.either(
@@ -221,7 +225,7 @@ describe("database service lifecycle", (): void => {
                     Layer.merge(
                       Layer.succeed(
                         ConfigService,
-                        createPlatformConfigFixture("/proc/nope/deeper"),
+                        createPlatformConfigFixture(blocked.root),
                       ),
                       BunFileSystem.layer,
                     ),
@@ -231,7 +235,7 @@ describe("database service lifecycle", (): void => {
             ),
           ) as Effect.Effect<unknown, DatabaseError>,
         ),
-      );
+      ).finally((): Promise<void> => blocked.blocker.delete());
     expect(Either.isLeft(outcome)).toBe(true);
   });
 });

@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import {
+  canonical,
+  requestHash,
+} from "@app/modules/jobs/admission/job-hashing.helpers";
 import type { JobCreateRequest } from "@app/modules/jobs/job.types";
-import { canonical, requestHash } from "@app/modules/jobs/job-hashing.helpers";
 import { JobRequestFixture } from "@test/fixtures/platform.fixture";
 
 /**

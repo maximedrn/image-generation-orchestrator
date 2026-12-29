@@ -6,7 +6,7 @@ import type {
 import type { DatabaseError } from "@app/core/errors/error.types";
 import { EffectConcurrency } from "@app/core/runtime/runtime.constants";
 import { ServiceTag } from "@app/core/runtime/service.constants";
-import { CallbackRepository } from "@app/infrastructure/database/repository/callback-repository.service";
+import { CallbackRepository } from "@app/infrastructure/database/repository/callbacks/callback-repository.service";
 import {
   DeliveryState,
   NotifierMessage,
@@ -24,6 +24,7 @@ import {
   attemptDelivery,
   settlementFor,
 } from "@app/infrastructure/notifier/notifier-attempt.helpers";
+import { runWhenDue } from "@app/modules/jobs/job-changes";
 import { HttpClient } from "@effect/platform";
 import { DateTime, Duration, Effect, Schedule } from "effect";
 
@@ -150,13 +151,23 @@ const createNotifier = (dependencies: NotifierDependencies): NotifierShape => ({
   run:
     dependencies.config.secret.length === 0
       ? Effect.logInfo(NotifierMessage.unsigned)
-      : safeDrainOnce(dependencies).pipe(
-          Effect.repeat(
+      : runWhenDue(
+          drainOnce(dependencies).pipe(
+            Effect.zipRight(dependencies.repository.nextDue()),
+          ),
+        ).pipe(
+          Effect.tapError(
+            (error: DatabaseError): Effect.Effect<void> =>
+              Effect.logError(NotifierMessage.iterationFailed, {
+                errorTag: error._tag,
+              }),
+          ),
+          Effect.retry(
             Schedule.spaced(
               Duration.millis(dependencies.config.pollIntervalMs),
             ),
           ),
-          Effect.asVoid,
+          Effect.orDie,
         ),
 });
 

@@ -13,8 +13,7 @@ const OpenApiTarget = "openApi3.1" as const;
 /** Document metadata shown at the top of the rendered reference. */
 const DocsInfo = {
   description:
-    "Asynchronous image generation. A job is accepted immediately, sampled by " +
-    "an inference engine, and polled until it reaches a terminal status.",
+    "Asynchronous image generation. A job is accepted immediately, sampled by an inference engine, and followed over a job event stream.",
   title: "Image Generation Orchestrator",
   version: "1.0.0",
 } as const;
@@ -44,7 +43,7 @@ const DocsTagDescription = {
   images: "Uploading the images a generation is conditioned on.",
   jobs: "Submitting, following and cancelling generations.",
   metrics: "Queue and engine counters.",
-  models: "What each model alias can generate, and what it offers to select.",
+  models: "Available checkpoints, their capabilities and selectable modifiers.",
 } as const;
 
 /** Stable operation identifiers client generators use as method names. */
@@ -119,16 +118,9 @@ const DocsOperation = {
     "Every /v1 route requires the platform API key as a bearer token. The " +
     "health probes are the only unauthenticated routes.",
   cancelJob:
-    "Cancels a queued job immediately, or records a cancellation request that " +
-    "the dispatcher forwards to the engine on its next poll. Always returns " +
-    "the job, whose status may still be running until the engine acknowledges.",
+    "Cancels a queued job immediately, or records a cancellation request that the dispatcher forwards to the engine. Always returns the job, whose status may still be running until the engine acknowledges.",
   createJob:
-    "Accepts the request into the durable queue and returns immediately. The " +
-    "job starts in the queued status; poll it to follow progress. mode " +
-    "decides which image inputs the request carries and defaults to " +
-    "text-to-image; every other conditioning field is an optional modifier " +
-    "that combines with any mode. Anything the target model does not declare " +
-    "in /v1/models is rejected before the job is queued.",
+    "Accepts the request into the durable queue and returns immediately. The job starts in the queued status. Subscribe to its events for progress. Choose a checkpoint in model. Inpainting accepts an optional ordered controlNets list with model names published by /v1/models.",
   getJob:
     "Returns the durable job state. resultUrls is populated once the status " +
     "reaches succeeded, and progress is present only while an engine that " +
@@ -147,10 +139,7 @@ const DocsOperation = {
     "Lists the engines the scheduler can see, with their health and current " +
     "load. Neither prompts nor credentials are exposed.",
   listModels:
-    "Lists every configured model alias with the capabilities it declares, " +
-    "its dimension bounds, and the LoRAs, samplers, schedulers and upscalers " +
-    "it offers. The selectable lists are empty until an engine serving the " +
-    "alias has answered a capability probe, which available reports.",
+    "Lists every configured checkpoint with the capabilities it declares, its dimension bounds, and the LoRAs, samplers, schedulers and upscalers it offers. The selectable lists are empty until an engine serving the checkpoint has answered a capability probe, which available reports.",
   metrics:
     "Returns bounded queue and engine counters. No user content and no " +
     "per-job cardinality, so the response is safe to scrape.",
@@ -174,7 +163,7 @@ const DocsResponse = {
   imageCreated: "The image was stored.",
   job: "Current durable job state.",
   metrics: "Current queue and engine counters.",
-  modelList: "Every configured model alias and what it currently offers.",
+  modelList: "Every configured checkpoint and what it currently offers.",
   notFound: "No such job, or no result at that index.",
   result: "The generated image.",
   serviceUnavailable:
@@ -225,20 +214,17 @@ const DocsDescription = {
   jobId: "Durable job identifier.",
   maxConcurrent: "Generations this engine runs in parallel.",
   metrics: "Bounded operational counters.",
-  model: "One model alias and everything it offers to a request.",
+  model: "One checkpoint and everything it offers to a request.",
   modelAvailable:
-    "Whether an engine serving this alias has reported its capabilities. " +
-    "While false the selectable lists are empty and a request naming any of " +
-    "them is answered with 503.",
+    "Whether an engine serving this checkpoint has reported its capabilities. While false the selectable lists are empty and a request naming any of them is answered with 503.",
   modelControlNets:
     "Registered model IDs accepted by the ordered controlNets list.",
   modelFeatures:
-    "Capabilities this alias declares. Requesting anything absent here is " +
-    "rejected before the job is queued; text-to-image is always available.",
-  modelId: "Alias a generation request names in its model field.",
+    "Capabilities this checkpoint declares. Requesting anything absent here is rejected before the job is queued; text-to-image is always available.",
+  modelId: "Checkpoint ID a generation request names in its model field.",
   modelLoras: "LoRAs a request may select by name.",
-  modelMaxHeight: "Largest height this alias accepts, in pixels.",
-  modelMaxWidth: "Largest width this alias accepts, in pixels.",
+  modelMaxHeight: "Largest height this checkpoint accepts, in pixels.",
+  modelMaxWidth: "Largest width this checkpoint accepts, in pixels.",
   modelOutputFormats: "Formats the engine can encode a result in.",
   modelSamplers: "Sampling methods a request may select.",
   modelSchedulers: "Sigma schedules a request may select.",

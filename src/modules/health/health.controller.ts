@@ -8,7 +8,7 @@ import type {
 } from "@app/core/http/http.types";
 import { HttpEffectService } from "@app/core/http/http-effect.service";
 import { BearerAuthGuard } from "@app/core/security/bearer-auth.guard";
-import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { JobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import type { EngineCatalogShape } from "@app/infrastructure/engine/catalog/engine-catalog.interface";
 import { EngineCatalog } from "@app/infrastructure/engine/catalog/engine-catalog.service";
 import type { EnginePoolShape } from "@app/infrastructure/engine/engine.interface";

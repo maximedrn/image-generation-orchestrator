@@ -1,6 +1,5 @@
 import { JobSchemaLimits } from "@app/modules/jobs/job.constants";
 import type {
-  JobControlNet,
   JobControlNetSelection,
   JobControlNets,
   JobImageReference,
@@ -27,12 +26,6 @@ const JobImageReferenceSchema: Schema.Schema<JobImageReference> = Schema.Struct(
     imageId: Schema.NonEmptyString,
   },
 );
-
-/** Spatial conditioning through a ControlNet the engine loaded at launch. */
-const JobControlNetSchema: Schema.Schema<JobControlNet> = Schema.Struct({
-  image: JobImageReferenceSchema,
-  strength: Schema.optionalWith(ConditioningStrengthSchema, { exact: true }),
-});
 
 /** One named ControlNet guide in a simultaneous conditioning request. */
 const JobControlNetSelectionSchema: Schema.Schema<JobControlNetSelection> =
@@ -64,7 +57,6 @@ const JobReferenceImagesSchema: Schema.Schema<readonly JobImageReference[]> =
 
 export {
   ConditioningStrengthSchema,
-  JobControlNetSchema,
   JobControlNetsSchema,
   JobImageReferenceSchema,
   JobIpAdapterSchema,

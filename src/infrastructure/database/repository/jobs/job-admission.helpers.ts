@@ -8,7 +8,7 @@ import type {
   PlatformDatabase,
   PlatformTransaction,
 } from "@app/infrastructure/database/database.types";
-import { runDatabase } from "@app/infrastructure/database/repository/job-repository.helpers";
+import { runDatabase } from "@app/infrastructure/database/repository/jobs/job-repository.helpers";
 import { AdmissionKind, JobStatus } from "@app/modules/jobs/job.constants";
 import type {
   Admission,

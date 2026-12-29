@@ -1,19 +1,22 @@
 import { describe, expect, test } from "bun:test";
 import { EngineFeature } from "@app/infrastructure/engine/engine.constants";
 import type { EngineCapabilities } from "@app/infrastructure/engine/engine.types";
+import { toStableDiffusionImageGenerationRequest } from "@app/infrastructure/engine/stable-diffusion/mapping/request.mapping";
+import { toEngineCapabilities } from "@app/infrastructure/engine/stable-diffusion/mapping/response.mapping";
 import {
   StableDiffusionFeature,
   StableDiffusionJobKind,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.constants";
+} from "@app/infrastructure/engine/stable-diffusion/protocol/native.constants";
 import type {
   StableDiffusionCapabilities,
   StableDiffusionImageGenerationRequest,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.types";
-import { toEngineCapabilities } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.utils";
-import { toStableDiffusionImageGenerationRequest } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion-request.utils";
+} from "@app/infrastructure/engine/stable-diffusion/protocol/native.types";
 import { OutputFormat } from "@app/modules/jobs/job.constants";
 import { createGenerationFixture } from "@test/fixtures/engine.fixture";
-import { JobRequestFixture } from "@test/fixtures/platform.fixture";
+import {
+  JobRequestFixture,
+  TestIdentifier,
+} from "@test/fixtures/platform.fixture";
 
 describe("stable-diffusion.cpp request adapter", (): void => {
   test("maps the platform contract to the native async API", (): void => {
@@ -56,9 +59,10 @@ describe("stable-diffusion.cpp request adapter", (): void => {
   // not expose, are both dropped rather than published as selectable.
   test("translates the native feature flags it recognises and was launched with", (): void => {
     const nativeCapabilities: StableDiffusionCapabilities = {
+      control_net_models: [TestIdentifier.controlNet],
       features_by_mode: {
         [StableDiffusionJobKind.imageGeneration]: {
-          [StableDiffusionFeature.controlImage]: true,
+          [StableDiffusionFeature.controlImages]: true,
           [StableDiffusionFeature.initImage]: true,
           [StableDiffusionFeature.maskImage]: true,
           [StableDiffusionFeature.lora]: true,
@@ -74,7 +78,7 @@ describe("stable-diffusion.cpp request adapter", (): void => {
       toEngineCapabilities(nativeCapabilities);
 
     expect(capabilities.features).toEqual([
-      EngineFeature.controlNet,
+      EngineFeature.multiControlNet,
       EngineFeature.imageToImage,
       EngineFeature.inpaint,
       EngineFeature.lora,

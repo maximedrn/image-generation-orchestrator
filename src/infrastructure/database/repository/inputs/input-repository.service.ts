@@ -11,7 +11,7 @@ import {
   linkJobInputs,
   listExpiredInputs,
   listJobInputs,
-} from "@app/infrastructure/database/repository/input-repository.helpers";
+} from "@app/infrastructure/database/repository/inputs/input-repository.helpers";
 import type { InputRepositoryShape } from "@app/modules/images/image.interface";
 import { Effect } from "effect";
 

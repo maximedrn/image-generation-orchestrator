@@ -105,11 +105,15 @@ const TestArtefact = {
 /** Versioned example used to exercise the configuration loader. */
 const TestConfigExample: string = "config/config.example.yaml";
 
+/** ControlNet strengths shared by the test request fixtures. */
+const TestControlStrength = { high: 0.9, standard: 0.6 } as const;
+
 export {
   TestArtefact,
   TestAuthorization,
   TestCaller,
   TestConfigExample,
+  TestControlStrength,
   TestFailureMessage,
   TestHttpMethod,
   TestImagePayload,

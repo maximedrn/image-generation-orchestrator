@@ -6,10 +6,10 @@ import {
   InvalidRequestError,
   LimitExceededError,
 } from "@app/core/errors/error.types";
+import { validateFeatures } from "@app/modules/jobs/admission/job-capability.helpers";
 import { JobLimitName, JobMessage } from "@app/modules/jobs/job.constants";
 import type { JobCreateRequest } from "@app/modules/jobs/job.types";
 import { computeJobCost } from "@app/modules/jobs/job.utils";
-import { validateFeatures } from "@app/modules/jobs/job-capability.helpers";
 import { Effect, Option } from "effect";
 
 /**

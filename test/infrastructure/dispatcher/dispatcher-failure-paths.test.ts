@@ -5,7 +5,7 @@ import {
   EngineUnavailableError,
 } from "@app/core/errors/error.types";
 import type { DispatcherWorkerDependencies } from "@app/infrastructure/dispatcher/dispatcher.types";
-import { pollRemoteJob } from "@app/infrastructure/dispatcher/stages/dispatcher-poll.service";
+import { observeRemoteJob } from "@app/infrastructure/dispatcher/stages/dispatcher-observe.service";
 import { cancelUnboundRemoteJob } from "@app/infrastructure/dispatcher/stages/dispatcher-submission.service";
 import { processClaimedJob } from "@app/infrastructure/dispatcher/stages/dispatcher-worker.service";
 import type { EngineGatewayError } from "@app/infrastructure/engine/engine.interface";
@@ -23,7 +23,7 @@ import {
   type WorkerHarness,
 } from "@test/fixtures/dispatcher-worker.fixture";
 import { TestFailureMessage } from "@test/fixtures/test.constants";
-import { Effect, Option } from "effect";
+import { Effect, Option, Stream } from "effect";
 
 /**
  * Replaces the harness gateway so every upstream call fails.
@@ -38,9 +38,17 @@ const withFailingGateway = (
   gateway: {
     ...harness.dependencies.gateway,
     cancel: (): Effect.Effect<EngineJob, EngineGatewayError> =>
-      Effect.fail(new EngineUnavailableError({ message: "engine is gone" })),
-    poll: (): Effect.Effect<EngineJob, EngineGatewayError> =>
-      Effect.fail(new EngineUnavailableError({ message: "engine is gone" })),
+      Effect.fail(
+        new EngineUnavailableError({ message: TestFailureMessage.engineDown }),
+      ),
+    /**
+     * Supplies the simulated engine stream.
+     * @return {Stream.Stream<EngineJob, EngineGatewayError>} Events.
+     */
+    observe: (): Stream.Stream<EngineJob, EngineGatewayError> =>
+      Stream.fail(
+        new EngineUnavailableError({ message: TestFailureMessage.engineDown }),
+      ),
   },
 });
 
@@ -61,7 +69,7 @@ describe("dispatcher polling gives up safely", (): void => {
       ),
     );
     await Effect.runPromise(
-      pollRemoteJob(
+      observeRemoteJob(
         job,
         {
           consecutiveFailures: 0,
@@ -90,7 +98,7 @@ describe("dispatcher polling gives up safely", (): void => {
       script: { responses: [completedRemoteJob()] },
     });
     await Effect.runPromise(
-      pollRemoteJob(
+      observeRemoteJob(
         {
           ...(await claimFixtureJob(harness, "poll-gone")),
           id: "never-existed",
@@ -120,7 +128,7 @@ describe("dispatcher polling gives up safely", (): void => {
       }),
     );
     await Effect.runPromise(
-      pollRemoteJob(
+      observeRemoteJob(
         job,
         {
           consecutiveFailures: 0,
@@ -286,7 +294,7 @@ describe("remote job lost by the engine", (): void => {
       ),
     );
     await Effect.runPromise(
-      pollRemoteJob(
+      observeRemoteJob(
         job,
         {
           consecutiveFailures: 0,
@@ -297,8 +305,12 @@ describe("remote job lost by the engine", (): void => {
           ...harness.dependencies,
           gateway: {
             ...harness.dependencies.gateway,
-            poll: (): Effect.Effect<EngineJob, EngineGatewayError> =>
-              Effect.fail(
+            /**
+             * Supplies the simulated engine stream.
+             * @return {Stream.Stream<EngineJob, EngineGatewayError>} Events.
+             */
+            observe: (): Stream.Stream<EngineJob, EngineGatewayError> =>
+              Stream.fail(
                 new EngineJobNotFoundError({
                   engineId: harness.engine.id,
                   message: "engine no longer knows this remote job",

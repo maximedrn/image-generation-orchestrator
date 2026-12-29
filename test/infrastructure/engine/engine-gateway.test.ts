@@ -16,7 +16,7 @@ import type {
   EngineJob,
   EngineSubmission,
 } from "@app/infrastructure/engine/engine.types";
-import { StableDiffusionJobAction } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.constants";
+import { StableDiffusionJobAction } from "@app/infrastructure/engine/stable-diffusion/protocol/native.constants";
 import { stableDiffusionJobPath } from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.service";
 import {
   createCapabilitiesFixture,
@@ -25,9 +25,10 @@ import {
 import {
   createPlatformConfigFixture,
   getFirstEngineFixture,
+  JobRequestFixture,
 } from "@test/fixtures/platform.fixture";
 import { TestRemoteJobId, TestTempRoot } from "@test/fixtures/test.constants";
-import { Effect, Either } from "effect";
+import { Chunk, Effect, Either, Stream } from "effect";
 
 /** Deterministic provider-neutral gateway used to test adapter routing. */
 const FakeGateway: EngineGatewayShape = {
@@ -43,6 +44,22 @@ const FakeGateway: EngineGatewayShape = {
     }),
   capabilities: (_engine: EngineConfig): Effect.Effect<EngineCapabilities> =>
     Effect.succeed(createCapabilitiesFixture()),
+  /**
+   * Supplies the simulated engine stream.
+   * @param {EngineConfig} _engine - Engine chosen by the router.
+   * @param {string} remoteJobId - Job chosen by the router.
+   * @return {Stream.Stream<EngineJob, EngineGatewayError>} Fixture updates.
+   */
+  observe: (
+    _engine: EngineConfig,
+    remoteJobId: string,
+  ): Stream.Stream<EngineJob, EngineGatewayError> =>
+    Stream.succeed({
+      error: null,
+      id: remoteJobId,
+      result: null,
+      status: EngineJobStatus.running,
+    }),
   poll: (
     _engine: EngineConfig,
     remoteJobId: string,
@@ -80,6 +97,35 @@ describe("engine gateway router", (): void => {
       gateway.submit(engine, createGenerationFixture()),
     );
     expect(submission.id).toBe(TestRemoteJobId.router);
+    await expect(
+      Effect.runPromise(gateway.capabilities(engine)),
+    ).resolves.toEqual(createCapabilitiesFixture());
+    await expect(
+      Effect.runPromise(gateway.poll(engine, submission.id, JobRequestFixture)),
+    ).resolves.toMatchObject({
+      id: submission.id,
+      status: EngineJobStatus.running,
+    });
+    await expect(
+      Effect.runPromise(gateway.cancel(engine, submission.id)),
+    ).resolves.toMatchObject({
+      id: submission.id,
+      status: EngineJobStatus.cancelled,
+    });
+
+    const observed: Chunk.Chunk<EngineJob> = await Effect.runPromise(
+      gateway
+        .observe(engine, submission.id, JobRequestFixture)
+        .pipe(Stream.runCollect),
+    );
+    expect(Chunk.toReadonlyArray(observed)).toEqual([
+      {
+        error: null,
+        id: submission.id,
+        result: null,
+        status: EngineJobStatus.running,
+      },
+    ]);
   });
 
   test("fails explicitly when no adapter is registered", async (): Promise<void> => {

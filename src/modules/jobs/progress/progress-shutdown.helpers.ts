@@ -2,8 +2,11 @@ import { HttpHeader } from "@app/core/http/http.constants";
 import { ProgressDrain } from "@app/modules/jobs/progress/progress.constants";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 
-/** Reads how many requests are still being answered. */
-type InFlightCount = () => number;
+/**
+ * Waits until tracked HTTP requests finish or the shutdown bound elapses.
+ * @return {Promise<void>} A drained listener or expiration of its deadline.
+ */
+type WaitForIdleHttp = () => Promise<void>;
 
 /**
  * Whether a request asked to leave HTTP behind.
@@ -27,41 +30,47 @@ const isUpgrade = (request: FastifyRequest): boolean =>
  * nothing that already exists.
  *
  * @param {FastifyInstance} instance - Server being instrumented.
- * @returns {InFlightCount} Reader of the current in-flight count.
+ * @return {WaitForIdleHttp} A waiter notified by the last response.
  */
-const trackInFlightRequests = (instance: FastifyInstance): InFlightCount => {
-  const state = { inFlight: 0 };
+const trackInFlightRequests = (instance: FastifyInstance): WaitForIdleHttp => {
+  let inFlight: number = ProgressDrain.idle;
+  let drained: VoidFunction | undefined;
   instance.addHook(
-    "onRequest",
+    ProgressDrain.requestHook,
     (request: FastifyRequest, _reply: unknown, done: () => void): void => {
-      if (!isUpgrade(request)) state.inFlight += 1;
+      if (!isUpgrade(request)) inFlight += ProgressDrain.requestStep;
       done();
     },
   );
   instance.addHook(
-    "onResponse",
+    ProgressDrain.responseHook,
     (request: FastifyRequest, _reply: unknown, done: () => void): void => {
-      if (!isUpgrade(request)) state.inFlight -= 1;
+      if (!isUpgrade(request)) {
+        inFlight -= ProgressDrain.requestStep;
+        if (inFlight === ProgressDrain.idle) drained?.();
+      }
       done();
     },
   );
-  return (): number => state.inFlight;
-};
-
-/**
- * Waits until nothing is being answered, or until the bound runs out.
- *
- * @param {InFlightCount} inFlight - Reader of the current in-flight count.
- * @param {number} deadline - Instant after which the wait gives up.
- * @returns {Promise<void>} Resolves once HTTP is idle or the bound elapses.
- */
-const waitForIdleHttp = async (
-  inFlight: InFlightCount,
-  deadline: number = Date.now() + ProgressDrain.timeoutMs,
-): Promise<void> => {
-  if (inFlight() <= 0 || Date.now() >= deadline) return;
-  await Bun.sleep(ProgressDrain.pollIntervalMs);
-  return waitForIdleHttp(inFlight, deadline);
+  /**
+   * Waits for active requests until the shutdown deadline expires.
+   * @return {Promise<void>} Completion of the tracked requests.
+   */
+  const wait = (): Promise<void> => {
+    if (inFlight <= ProgressDrain.idle) return Promise.resolve();
+    return new Promise<void>((resolve: VoidFunction): void => {
+      const deadline: Timer = setTimeout(
+        (): void => drained?.(),
+        ProgressDrain.timeoutMs,
+      );
+      drained = (): void => {
+        drained = undefined;
+        clearTimeout(deadline);
+        resolve();
+      };
+    });
+  };
+  return wait;
 };
 
 /**
@@ -86,18 +95,18 @@ const releaseUpgradedConnections = (
   instance: FastifyInstance,
   wasUpgraded: () => boolean,
 ): void => {
-  const inFlight: InFlightCount = trackInFlightRequests(instance);
+  /**
+   * Waits for the tracked requests before closing their connections.
+   * @return {Promise<void>} Completion of the shutdown drain.
+   */
+  const drain: WaitForIdleHttp = trackInFlightRequests(instance);
   instance.addHook("preClose", async (): Promise<void> => {
     if (!wasUpgraded()) return;
-    await waitForIdleHttp(inFlight);
+    await drain();
+    await Bun.sleep(ProgressDrain.flushMs);
     instance.server.closeAllConnections();
   });
 };
 
-export type { InFlightCount };
-export {
-  isUpgrade,
-  releaseUpgradedConnections,
-  trackInFlightRequests,
-  waitForIdleHttp,
-};
+export type { WaitForIdleHttp };
+export { isUpgrade, releaseUpgradedConnections, trackInFlightRequests };

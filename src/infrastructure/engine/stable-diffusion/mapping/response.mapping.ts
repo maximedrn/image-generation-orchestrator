@@ -15,7 +15,7 @@ import {
   StableDiffusionFeature,
   StableDiffusionJobKind,
   StableDiffusionJobStatus,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.constants";
+} from "@app/infrastructure/engine/stable-diffusion/protocol/native.constants";
 import type {
   StableDiffusionCapabilities,
   StableDiffusionImageResult,
@@ -25,7 +25,7 @@ import type {
   StableDiffusionJobStatusValue,
   StableDiffusionLoraEntry,
   StableDiffusionUpscaler,
-} from "@app/infrastructure/engine/stable-diffusion/stable-diffusion.types";
+} from "@app/infrastructure/engine/stable-diffusion/protocol/native.types";
 import { OutputFormat } from "@app/modules/jobs/job.constants";
 import type {
   JobCreateRequest,
@@ -41,7 +41,6 @@ import { Option } from "effect";
  */
 const EngineFeatureByNativeFlag: Readonly<Record<string, EngineFeatureValue>> =
   {
-    [StableDiffusionFeature.controlImage]: EngineFeature.controlNet,
     [StableDiffusionFeature.controlImages]: EngineFeature.multiControlNet,
     [StableDiffusionFeature.hires]: EngineFeature.hires,
     [StableDiffusionFeature.initImage]: EngineFeature.imageToImage,

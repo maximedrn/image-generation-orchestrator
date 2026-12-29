@@ -43,12 +43,14 @@ const OpenSocketState: number = 1;
 const ProgressCloseCode = {
   normal: 1000,
   policy: 1008,
+  retry: 1013,
 } as const;
 
 /** Close reasons, so an operator reading a log knows which case fired. */
 const ProgressCloseReason = {
   finished: "job reached a terminal state",
   shuttingDown: "platform is shutting down",
+  unavailable: "job state temporarily unavailable",
   unknownJob: "unknown job",
 } as const;
 
@@ -61,8 +63,17 @@ const ProgressCloseReason = {
  * one, so requests that are mid-flight get this long to finish first.
  */
 const ProgressDrain = {
-  pollIntervalMs: 10,
+  flushMs: 100,
+  idle: 0,
+  requestHook: "onRequest",
+  requestStep: 1,
+  responseHook: "onResponse",
   timeoutMs: 5000,
+} as const;
+
+/** Socket event used to release a disconnected progress subscriber. */
+const ProgressSocketEvent = {
+  close: "close",
 } as const;
 
 export {
@@ -73,4 +84,5 @@ export {
   ProgressDrain,
   ProgressEventIdSeparator,
   ProgressEventType,
+  ProgressSocketEvent,
 };

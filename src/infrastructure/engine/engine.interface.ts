@@ -15,7 +15,7 @@ import type {
   EngineView,
 } from "@app/infrastructure/engine/engine.types";
 import type { JobCreateRequest } from "@app/modules/jobs/job.types";
-import type { Effect, Option } from "effect";
+import type { Effect, Option, Stream } from "effect";
 
 /** Typed errors produced by a concrete engine network adapter. */
 type EngineGatewayError =
@@ -36,6 +36,18 @@ interface EngineGatewayShape {
   readonly capabilities: (
     engine: EngineConfig,
   ) => Effect.Effect<EngineCapabilities, EngineGatewayError>;
+  /**
+   * Observes engine state on its native event stream.
+   * @param {EngineConfig} engine - Target inference engine.
+   * @param {string} remoteJobId - Native job identifier.
+   * @param {JobCreateRequest} request - Admitted generation parameters.
+   * @return {Stream.Stream<EngineJob, EngineGatewayError>} Native job updates.
+   */
+  readonly observe: (
+    engine: EngineConfig,
+    remoteJobId: string,
+    request: JobCreateRequest,
+  ) => Stream.Stream<EngineJob, EngineGatewayError>;
   /** Reads the current state of a remote generation, results included. */
   readonly poll: (
     engine: EngineConfig,

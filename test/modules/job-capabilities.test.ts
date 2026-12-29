@@ -3,6 +3,7 @@ import { ModelFeature } from "@app/core/config/config.constants";
 import type { PlatformConfig } from "@app/core/config/config.types";
 import { ErrorTag } from "@app/core/errors/error.constants";
 import type { DatabaseServiceShape } from "@app/infrastructure/database/database.types";
+import { validateCatalogSelections } from "@app/modules/jobs/admission/job-selection.helpers";
 import { JobMessage, JobMode } from "@app/modules/jobs/job.constants";
 import type { JobServiceError } from "@app/modules/jobs/job.interface";
 import type {
@@ -10,7 +11,6 @@ import type {
   JobCreateRequest,
   JobResponse,
 } from "@app/modules/jobs/job.types";
-import { validateCatalogSelections } from "@app/modules/jobs/job-selection.helpers";
 import type { ModelServiceShape } from "@app/modules/models/model.interface";
 import {
   createModelViewFixture,
@@ -26,7 +26,11 @@ import {
   JobRequestFixture,
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
-import { TestCaller, TestTempRoot } from "@test/fixtures/test.constants";
+import {
+  TestCaller,
+  TestControlStrength,
+  TestTempRoot,
+} from "@test/fixtures/test.constants";
 import { Effect, Either } from "effect";
 
 /** Databases opened by the running test. */
@@ -137,7 +141,16 @@ describe("declared capability admission", (): void => {
     const outcome: Either.Either<JobResponse, JobServiceError> = await submit(
       {
         ...JobRequestFixture,
-        controlNet: { image: { imageId: TestIdentifier.image } },
+        controlNets: [
+          {
+            image: { imageId: TestIdentifier.image },
+            model: TestIdentifier.controlNet,
+            strength: TestControlStrength.standard,
+          },
+        ],
+        image: { imageId: TestIdentifier.image },
+        mask: { imageId: TestIdentifier.mask },
+        mode: JobMode.inpaint,
       },
       createStubModelService(),
       narrowed,

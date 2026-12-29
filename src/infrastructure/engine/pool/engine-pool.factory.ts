@@ -1,4 +1,5 @@
 import type { PlatformConfig } from "@app/core/config/config.types";
+import { EngineNumeric } from "@app/infrastructure/engine/engine.constants";
 import type { EnginePoolShape } from "@app/infrastructure/engine/engine.interface";
 import type {
   EngineReservation,
@@ -6,6 +7,7 @@ import type {
   EngineView,
 } from "@app/infrastructure/engine/engine.types";
 import {
+  type EngineReservationState,
   recordEngineFailure,
   recordEngineSuccess,
   releaseEngineReservation,
@@ -13,14 +15,15 @@ import {
   reserveEngineById,
   toEngineViews,
 } from "@app/infrastructure/engine/pool/engine-pool.helpers";
-import { Clock, Effect, type Option, Ref } from "effect";
+import { publishQueue } from "@app/modules/jobs/job-changes";
+import { Clock, Duration, Effect, type Option, Ref } from "effect";
 
 /**
  * Reads public engine scheduler views from the atomic state reference.
  *
  * @param {PlatformConfig} config - Runtime platform configuration.
- * @param {Ref.Ref<ReadonlyMap<string, EngineRuntimeState>>} stateRef - Scheduler state.
- * @returns {Effect.Effect<readonly EngineView[]>} Public scheduler views.
+ * @param {Ref.Ref<ReadonlyMap<string, EngineRuntimeState>>} stateRef - State.
+ * @return {Effect.Effect<readonly EngineView[]>} Public scheduler views.
  */
 const listEngines = (
   config: PlatformConfig,
@@ -40,24 +43,39 @@ const listEngines = (
  * @param {PlatformConfig} config - Runtime platform configuration.
  * @param {Ref.Ref<ReadonlyMap<string, EngineRuntimeState>>} stateRef - Scheduler state.
  * @param {string} engineId - Engine identifier.
- * @returns {Effect.Effect<void>} Atomic state update.
+ * @return {Effect.Effect<void>} Atomic state update.
  */
 const markEngineFailure = (
   config: PlatformConfig,
   stateRef: Ref.Ref<ReadonlyMap<string, EngineRuntimeState>>,
   engineId: string,
 ): Effect.Effect<void> =>
-  Clock.currentTimeMillis.pipe(
-    Effect.flatMap(
-      (nowEpochMs: number): Effect.Effect<void> =>
-        Ref.update(
-          stateRef,
-          (
-            states: ReadonlyMap<string, EngineRuntimeState>,
-          ): ReadonlyMap<string, EngineRuntimeState> =>
-            recordEngineFailure(config, states, engineId, nowEpochMs),
-        ),
-    ),
+  Effect.gen(
+    /**
+     * Publishes a queue wake-up at the newly opened circuit's deadline.
+     * @return {Effect.fn.Return<void>} Records the failure and its wake-up.
+     */
+    function* scheduleCircuitRecovery(): Effect.fn.Return<void> {
+      const now: number = yield* Clock.currentTimeMillis;
+      const delay: number = yield* Ref.modify(
+        stateRef,
+        (
+          states: ReadonlyMap<string, EngineRuntimeState>,
+        ): readonly [number, ReadonlyMap<string, EngineRuntimeState>] => {
+          const next: ReadonlyMap<string, EngineRuntimeState> =
+            recordEngineFailure(config, states, engineId, now);
+          const deadline: number = next.get(engineId)?.openUntilEpochMs ?? now;
+          return [deadline - now, next];
+        },
+      );
+      if (delay > EngineNumeric.noCooldownDelay) {
+        yield* Effect.forkDaemon(
+          Effect.sleep(Duration.millis(delay)).pipe(
+            Effect.zipRight(Effect.sync(publishQueue)),
+          ),
+        );
+      }
+    },
   );
 
 /**
@@ -65,7 +83,7 @@ const markEngineFailure = (
  *
  * @param {Ref.Ref<ReadonlyMap<string, EngineRuntimeState>>} stateRef - Scheduler state.
  * @param {string} engineId - Engine identifier.
- * @returns {Effect.Effect<void>} Atomic state update.
+ * @return {Effect.Effect<void>} Atomic state update.
  */
 const markEngineSuccess = (
   stateRef: Ref.Ref<ReadonlyMap<string, EngineRuntimeState>>,
@@ -84,7 +102,7 @@ const markEngineSuccess = (
  *
  * @param {Ref.Ref<ReadonlyMap<string, EngineRuntimeState>>} stateRef - Scheduler state.
  * @param {string} engineId - Engine identifier.
- * @returns {Effect.Effect<void>} Atomic state update.
+ * @return {Effect.Effect<void>} Atomic state update.
  */
 const releaseEngine = (
   stateRef: Ref.Ref<ReadonlyMap<string, EngineRuntimeState>>,
@@ -99,47 +117,27 @@ const releaseEngine = (
   );
 
 /**
- * Reserves the least-loaded compatible engine.
+ * Applies a selection to one scheduler snapshot.
  *
- * @param {PlatformConfig} config - Runtime platform configuration.
- * @param {Ref.Ref<ReadonlyMap<string, EngineRuntimeState>>} stateRef - Scheduler state.
- * @param {string} model - Requested public model alias.
- * @returns {Effect.Effect<Option.Option<EngineReservation>>} Atomic reservation.
+ * @param {ReadonlyMap<string, EngineRuntimeState>} states - Current state.
+ * @param {number} nowEpochMs - Current time used for circuit deadlines.
+ * @return {EngineReservationState} Reservation and updated snapshot.
  */
-const reserveCompatibleEngine = (
-  config: PlatformConfig,
-  stateRef: Ref.Ref<ReadonlyMap<string, EngineRuntimeState>>,
-  model: string,
-): Effect.Effect<Option.Option<EngineReservation>> =>
-  Clock.currentTimeMillis.pipe(
-    Effect.flatMap(
-      (nowEpochMs: number): Effect.Effect<Option.Option<EngineReservation>> =>
-        Ref.modify(
-          stateRef,
-          (
-            states: ReadonlyMap<string, EngineRuntimeState>,
-          ): readonly [
-            Option.Option<EngineReservation>,
-            ReadonlyMap<string, EngineRuntimeState>,
-          ] => reserveEngine(config, states, model, nowEpochMs),
-        ),
-    ),
-  );
+type EngineReservationAttempt = (
+  states: ReadonlyMap<string, EngineRuntimeState>,
+  nowEpochMs: number,
+) => EngineReservationState;
 
 /**
- * Reserves a specific engine for durable remote-job recovery.
+ * Reads the clock and applies a reservation atomically.
  *
- * @param {PlatformConfig} config - Runtime platform configuration.
  * @param {Ref.Ref<ReadonlyMap<string, EngineRuntimeState>>} stateRef - Scheduler state.
- * @param {string} engineId - Required engine identifier.
- * @param {string} model - Requested public model alias.
- * @returns {Effect.Effect<Option.Option<EngineReservation>>} Atomic reservation.
+ * @param {EngineReservationAttempt} reserve - Selection to apply.
+ * @return {Effect.Effect<Option.Option<EngineReservation>>} Atomic reservation.
  */
-const reserveSpecificEngine = (
-  config: PlatformConfig,
+const reserveEngineSlot = (
   stateRef: Ref.Ref<ReadonlyMap<string, EngineRuntimeState>>,
-  engineId: string,
-  model: string,
+  reserve: EngineReservationAttempt,
 ): Effect.Effect<Option.Option<EngineReservation>> =>
   Clock.currentTimeMillis.pipe(
     Effect.flatMap(
@@ -148,10 +146,7 @@ const reserveSpecificEngine = (
           stateRef,
           (
             states: ReadonlyMap<string, EngineRuntimeState>,
-          ): readonly [
-            Option.Option<EngineReservation>,
-            ReadonlyMap<string, EngineRuntimeState>,
-          ] => reserveEngineById(config, states, engineId, model, nowEpochMs),
+          ): EngineReservationState => reserve(states, nowEpochMs),
         ),
     ),
   );
@@ -161,7 +156,7 @@ const reserveSpecificEngine = (
  *
  * @param {PlatformConfig} config - Resolved platform configuration.
  * @param {Ref.Ref<ReadonlyMap<string, EngineRuntimeState>>} stateRef - State reference.
- * @returns {EnginePoolShape} Scheduler implementation.
+ * @return {EnginePoolShape} Scheduler implementation.
  */
 const createEnginePool = (
   config: PlatformConfig,
@@ -176,12 +171,26 @@ const createEnginePool = (
   release: (engineId: string): Effect.Effect<void> =>
     releaseEngine(stateRef, engineId),
   reserve: (model: string): Effect.Effect<Option.Option<EngineReservation>> =>
-    reserveCompatibleEngine(config, stateRef, model),
+    reserveEngineSlot(
+      stateRef,
+      (
+        states: ReadonlyMap<string, EngineRuntimeState>,
+        nowEpochMs: number,
+      ): EngineReservationState =>
+        reserveEngine(config, states, model, nowEpochMs),
+    ),
   reserveById: (
     engineId: string,
     model: string,
   ): Effect.Effect<Option.Option<EngineReservation>> =>
-    reserveSpecificEngine(config, stateRef, engineId, model),
+    reserveEngineSlot(
+      stateRef,
+      (
+        states: ReadonlyMap<string, EngineRuntimeState>,
+        nowEpochMs: number,
+      ): EngineReservationState =>
+        reserveEngineById(config, states, engineId, model, nowEpochMs),
+    ),
 });
 
 export {
@@ -190,6 +199,4 @@ export {
   markEngineFailure,
   markEngineSuccess,
   releaseEngine,
-  reserveCompatibleEngine,
-  reserveSpecificEngine,
 };

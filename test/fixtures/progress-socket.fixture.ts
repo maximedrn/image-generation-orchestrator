@@ -11,11 +11,15 @@ const FrameWaitMs: number = 2500;
 /** A poll interval longer than the snapshot test is willing to wait. */
 const SlowSocketPollMs: number = 3000;
 
-/** How often a waiting test re-inspects what has arrived. */
-const FrameCheckMs: number = 5;
-
 /** Close code reported when a socket ended without one. */
 const NoCloseCode: number = -1;
+
+/** Wire values used by the local WebSocket and HTTP upload fixtures. */
+const ProgressFixture = {
+  connectionClose: "Connection: close",
+  frame: "frame",
+  frameNotReceived: "no progress frame matched before the deadline",
+} as const;
 
 /** One open subscription and everything a test asserts against it. */
 interface ProgressSubscription {
@@ -54,6 +58,7 @@ const subscribeToProgress = (
   authorization?: string,
 ): ProgressSubscription => {
   const frames: ProgressFrame[] = [];
+  const updates: EventTarget = new EventTarget();
   const headers: Record<string, string> = Predicate.isUndefined(authorization)
     ? {}
     : { [HttpHeader.authorization]: authorization };
@@ -62,6 +67,7 @@ const subscribeToProgress = (
   } as unknown as string[]);
   socket.addEventListener("message", (event: MessageEvent): void => {
     frames.push(JSON.parse(String(event.data)) as ProgressFrame);
+    updates.dispatchEvent(new Event(ProgressFixture.frame));
   });
   const closed: Promise<number> = new Promise<number>((resolve): void => {
     socket.addEventListener("close", (event: CloseEvent): void => {
@@ -82,17 +88,27 @@ const subscribeToProgress = (
     waitFor: (
       predicate: (frame: ProgressFrame) => boolean,
     ): Promise<ProgressFrame> => {
-      const deadline: number = Date.now() + FrameWaitMs;
-      const attempt = async (): Promise<ProgressFrame> => {
+      const current: ProgressFrame | undefined = frames.find(predicate);
+      if (Predicate.isNotUndefined(current)) return Promise.resolve(current);
+      const next: PromiseWithResolvers<ProgressFrame> =
+        Promise.withResolvers<ProgressFrame>();
+      const timeout: Timer = setTimeout((): void => {
+        updates.removeEventListener(ProgressFixture.frame, changed);
+        next.reject(new Error(ProgressFixture.frameNotReceived));
+      }, FrameWaitMs);
+      /**
+       * Delivers the first frame that matches the waiting test.
+       * @return {void} Resolves and removes the event listener.
+       */
+      const changed = (): void => {
         const found: ProgressFrame | undefined = frames.find(predicate);
-        if (Predicate.isNotUndefined(found)) return found;
-        if (Date.now() >= deadline) {
-          throw new Error(`no frame matched within ${FrameWaitMs}ms`);
-        }
-        await Bun.sleep(FrameCheckMs);
-        return attempt();
+        if (Predicate.isUndefined(found)) return;
+        clearTimeout(timeout);
+        updates.removeEventListener(ProgressFixture.frame, changed);
+        next.resolve(found);
       };
-      return attempt();
+      updates.addEventListener(ProgressFixture.frame, changed);
+      return next.promise;
     },
   };
 };

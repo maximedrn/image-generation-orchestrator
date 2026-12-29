@@ -6,7 +6,7 @@ import {
   HttpHeader,
 } from "@app/core/http/http.constants";
 import type { PublicErrorResponse } from "@app/core/http/http.types";
-import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { JobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import { ResultStorage } from "@app/infrastructure/storage/storage.service";
 import type { InputImageResponse } from "@app/modules/images/image.types";
 import {
@@ -31,6 +31,7 @@ import {
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
 import {
+  TestControlStrength,
   TestHttpMethod,
   TestImagePayload,
   TestInstant,
@@ -87,9 +88,7 @@ describe("public job api over the real runtime", (): void => {
     expect(again.json<JobResponse>().status).toBe(JobStatus.cancelled);
   });
 
-  // The whole point of the request union: one call combining a conditioning
-  // mode with modifiers that used to have nowhere to go.
-  test("admits an image-to-image job carrying control net, a lora and hires", async (): Promise<void> => {
+  test("admits inpainting with a named ControlNet and a LoRA", async (): Promise<void> => {
     const app: NestFastifyApplication = await openApiApp(OpenApps);
     // Warm the catalog, as the background refresh would once an engine answers.
     await warmCatalog(app);
@@ -104,11 +103,17 @@ describe("public job api over the real runtime", (): void => {
       method: TestHttpMethod.post,
       payload: {
         ...JobRequestFixture,
-        controlNet: { image: { imageId: controlImage }, strength: 0.9 },
-        hires: { denoisingStrength: 0.4, scale: 2, steps: 5 },
+        controlNets: [
+          {
+            image: { imageId: controlImage },
+            model: TestIdentifier.controlNet,
+            strength: TestControlStrength.high,
+          },
+        ],
         image: { imageId: initImage },
         loras: [{ name: TestIdentifier.lora, weight: 0.8 }],
-        mode: JobMode.imageToImage,
+        mask: { imageId: controlImage },
+        mode: JobMode.inpaint,
         strength: 0.65,
       },
       url: TestRoute.jobCollection,
@@ -118,6 +123,9 @@ describe("public job api over the real runtime", (): void => {
     expect(job.status).toBe(JobStatus.queued);
     // The durable request keeps the references, never the bytes behind them.
     expect(JSON.stringify(job.request)).toContain(initImage);
+    expect(job.request.controlNets).toEqual([
+      expect.objectContaining({ model: TestIdentifier.controlNet }),
+    ]);
   });
 
   test("publishes the catalog a client composes its request against", async (): Promise<void> => {
@@ -133,7 +141,14 @@ describe("public job api over the real runtime", (): void => {
     expect(catalog).toHaveLength(1);
     expect(catalog[0]?.id).toBe(TestIdentifier.model);
     // Declared by the deployment, and answered whether an engine replied or not.
-    expect(catalog[0]?.features).toContain(ModelFeature.controlNet);
+    expect(catalog).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          features: expect.arrayContaining([ModelFeature.multiControlNet]),
+          id: TestIdentifier.model,
+        }),
+      ]),
+    );
     // Discovered from the engine, so present only once it has been probed.
     expect(catalog[0]?.available).toBe(true);
     expect(catalog[0]?.loras).toEqual([{ name: TestIdentifier.lora }]);

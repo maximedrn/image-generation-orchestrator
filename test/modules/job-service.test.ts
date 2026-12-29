@@ -6,7 +6,8 @@ import type {
   JobNotFoundError,
 } from "@app/core/errors/error.types";
 import type { DatabaseServiceShape } from "@app/infrastructure/database/database.types";
-import { createJobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { createJobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
+import { requestHash } from "@app/modules/jobs/admission/job-hashing.helpers";
 import {
   JobStatus,
   OutputFormat,
@@ -25,7 +26,6 @@ import type {
   JobResponse,
   JobResult,
 } from "@app/modules/jobs/job.types";
-import { requestHash } from "@app/modules/jobs/job-hashing.helpers";
 import {
   createJobServiceFixture,
   type JobServiceFixture,

@@ -132,7 +132,6 @@ const JobMessage = {
   callbackUrlInvalid: "callbackUrl must be an absolute http or https URL",
   capabilitiesUnknown:
     "no engine serving this model has reported its capabilities yet",
-  controlNetsConflict: "controlNet and controlNets cannot be combined",
   controlNetsHiresConflict: "controlNets and hires cannot be combined",
   controlNetsImageBytesExceeded:
     "total ControlNet guide bytes exceed the configured image byte limit",
@@ -197,10 +196,17 @@ const OutputExtension = {
   webp: "webp",
 } as const;
 
+/** Limits for coalescing local job and queue notifications. */
+const JobChangeSetting = {
+  buffer: 1,
+  empty: 0,
+} as const;
+
 export {
   AdmissionKind,
   CallbackUrlProtocol,
   JobAdmission,
+  JobChangeSetting,
   JobDefault,
   JobErrorCode,
   JobErrorMessage,

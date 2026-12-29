@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { DatabaseServiceShape } from "@app/infrastructure/database/database.types";
-import { createCallbackRepository } from "@app/infrastructure/database/repository/callback-repository.service";
-import { createJobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { createCallbackRepository } from "@app/infrastructure/database/repository/callbacks/callback-repository.service";
+import { createJobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import { DeliveryBatch } from "@app/infrastructure/notifier/notifier.constants";
 import type { CallbackRepositoryShape } from "@app/infrastructure/notifier/notifier.interface";
 import type { CallbackDelivery } from "@app/infrastructure/notifier/notifier.types";

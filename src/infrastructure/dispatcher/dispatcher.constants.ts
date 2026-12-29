@@ -19,7 +19,6 @@ const DispatcherMessage = {
   inputRemovalFailed: "expired input image could not be removed",
   iterationFailed: "dispatcher iteration failed",
   leaseOwnershipLost: "recovery lease ownership was lost",
-  pollingDeferred: "remote polling deferred to lease recovery",
   postSubmissionDeferred: "remote-bound worker deferred to lease recovery",
   recoveryDeferred: "remote job recovery deferred",
   recoveryFailed: "dispatcher recovery failed",
@@ -27,6 +26,8 @@ const DispatcherMessage = {
   resolutionFailed: "job input resolution failed",
   retentionFailed: "input retention pass failed",
   retryPersistenceFailed: "dispatcher retry persistence failed",
+  streamDeferred: "remote event stream deferred to lease recovery",
+  streamEnded: "engine ended its event stream before a terminal state",
   submissionFailed: "engine submission failed",
   unboundCancellationFailed: "unbound remote job cancellation failed",
 } as const;
@@ -37,9 +38,17 @@ const DispatcherRecoveryScope = {
   expiredOnly: "expired-only",
 } as const;
 
+/** Remote observation attempts and their lease renewal cadence. */
+const DispatcherObservationSetting = {
+  firstFailure: 1,
+  initialFailures: 0,
+  leaseRenewalParts: 3,
+} as const;
+
 export {
   DispatcherErrorCode,
   DispatcherErrorMessage,
   DispatcherMessage,
+  DispatcherObservationSetting,
   DispatcherRecoveryScope,
 };

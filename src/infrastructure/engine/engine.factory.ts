@@ -15,7 +15,7 @@ import type {
   EngineSubmission,
 } from "@app/infrastructure/engine/engine.types";
 import type { JobCreateRequest } from "@app/modules/jobs/job.types";
-import { Effect, Option } from "effect";
+import { Effect, Option, Stream } from "effect";
 
 /** Registry of concrete inference adapters keyed by provider identifier. */
 type EngineAdapterRegistry = Readonly<
@@ -46,6 +46,31 @@ const resolveEngineAdapter = (
     ): Effect.Effect<EngineGatewayShape, EngineProtocolError> =>
       Effect.succeed(adapter),
   });
+
+/**
+ * Resolves the selected engine before opening its native stream.
+ * @param {EngineAdapterRegistry} registry - Available engine adapters.
+ * @param {EngineConfig} engine - Target inference engine.
+ * @param {string} remoteJobId - Native job identifier.
+ * @param {JobCreateRequest} request - Admitted generation parameters.
+ * @return {Stream.Stream<EngineJob, EngineGatewayError>} Native job updates.
+ */
+const observeOnEngine = (
+  registry: EngineAdapterRegistry,
+  engine: EngineConfig,
+  remoteJobId: string,
+  request: JobCreateRequest,
+): Stream.Stream<EngineJob, EngineGatewayError> =>
+  Stream.unwrap(
+    resolveEngineAdapter(registry, engine).pipe(
+      Effect.map(
+        (
+          adapter: EngineGatewayShape,
+        ): Stream.Stream<EngineJob, EngineGatewayError> =>
+          adapter.observe(engine, remoteJobId, request),
+      ),
+    ),
+  );
 
 /**
  * Builds a provider router implementing the provider-neutral engine gateway port.
@@ -79,6 +104,19 @@ const createEngineGatewayRouter = (
           adapter.capabilities(engine),
       ),
     ),
+  /**
+   * Opens the job events supplied by the registered engine.
+   * @param {EngineConfig} engine - Target inference engine.
+   * @param {string} remoteJobId - Native job identifier.
+   * @param {JobCreateRequest} request - Admitted generation parameters.
+   * @return {Stream.Stream<EngineJob, EngineGatewayError>} Native job updates.
+   */
+  observe: (
+    engine: EngineConfig,
+    remoteJobId: string,
+    request: JobCreateRequest,
+  ): Stream.Stream<EngineJob, EngineGatewayError> =>
+    observeOnEngine(registry, engine, remoteJobId, request),
   poll: (
     engine: EngineConfig,
     remoteJobId: string,

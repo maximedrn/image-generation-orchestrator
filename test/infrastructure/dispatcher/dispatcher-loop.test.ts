@@ -11,89 +11,227 @@ import type { DispatcherWorkerDependencies } from "@app/infrastructure/dispatche
 import { recoverRemoteJob } from "@app/infrastructure/dispatcher/stages/dispatcher-recovery.service";
 import type { EnginePoolShape } from "@app/infrastructure/engine/engine.interface";
 import type { EngineReservation } from "@app/infrastructure/engine/engine.types";
-import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
-import type { Job } from "@app/modules/jobs/job.types";
+import { JobStatus } from "@app/modules/jobs/job.constants";
+import type { Job, QueuedJobHead } from "@app/modules/jobs/job.types";
 import {
   claimFixtureJob,
+  closeTrackedHarnesses,
   completedRemoteJob,
-  createWorkerHarness,
+  openTrackedHarness,
+  readJob,
   type WorkerHarness,
 } from "@test/fixtures/dispatcher-worker.fixture";
+import { createJobFixture } from "@test/fixtures/platform.fixture";
 import { TestFailureMessage } from "@test/fixtures/test.constants";
-import { Effect, Option } from "effect";
+import { Deferred, Duration, Effect, Either, Option } from "effect";
 
-/** Harnesses opened by the running test. */
-const OpenHarnesses: WorkerHarness[] = [];
+/** Job identities used by the dispatcher loop tests. */
+const DispatchJobId = {
+  claimError: "dispatch-claim-error",
+  claimRace: "dispatch-race",
+  noCapacity: "dispatch-no-capacity",
+  recoveryWriteFailure: "recover-write-failure",
+} as const;
 
 /**
- * Opens one tracked harness so the database is always closed afterwards.
- *
- * @param {Parameters<typeof createWorkerHarness>[0]} options - Scenario options.
- * @returns {WorkerHarness} Tracked worker harness.
+ * The recovery loop reads once on startup, then retries a failed read.
+ * The deadline ends the test if either loop stops retrying.
  */
-const openHarness = (
-  options: Parameters<typeof createWorkerHarness>[0],
-): WorkerHarness => {
-  const harness: WorkerHarness = createWorkerHarness(options);
-  OpenHarnesses.push(harness);
-  return harness;
+const RetryRead = {
+  firstScheduled: 2,
+  increment: 1,
+  retried: 3,
+  timeoutSeconds: 3,
+} as const;
+
+/** Expected counts for single-iteration scheduling. */
+const DispatchCalls = { empty: 0, release: 1 } as const;
+
+/**
+ * Admits a queued job so the dispatcher can reach the reservation and claim.
+ * @param {WorkerHarness} harness - Harness owning the repository.
+ * @param {string} id - Durable job identifier.
+ * @return {Promise<Job>} Queued fixture.
+ */
+const enqueueFixtureJob = async (
+  harness: WorkerHarness,
+  id: string,
+): Promise<Job> => {
+  const queued: Job = createJobFixture(id);
+  await Effect.runPromise(
+    harness.repository.createIfCapacity(
+      queued,
+      harness.config.queue.maxQueuedJobs,
+    ),
+  );
+  return queued;
 };
 
-afterEach((): void => {
-  for (const harness of OpenHarnesses.splice(0)) {
-    harness.database.client.close();
-  }
-});
+afterEach(closeTrackedHarnesses);
 
 describe("dispatcher scheduling loop", (): void => {
   test("does nothing while the queue is empty", async (): Promise<void> => {
-    const harness: WorkerHarness = openHarness({
+    const harness: WorkerHarness = openTrackedHarness({
       script: { responses: [completedRemoteJob()] },
     });
     await Effect.runPromise(dispatchOne(harness.dependencies));
-    expect(harness.gatewayCalls.submit).toBe(0);
+    expect(harness.gatewayCalls.submit).toBe(DispatchCalls.empty);
   });
 
   test("gives the reservation back when the claim loses the race", async (): Promise<void> => {
-    const harness: WorkerHarness = openHarness({
+    const harness: WorkerHarness = openTrackedHarness({
       script: { responses: [completedRemoteJob()] },
     });
-    await claimFixtureJob(harness, "dispatch-race");
-    const repository: JobRepositoryShape = {
-      ...harness.repository,
-      claim: (): Effect.Effect<Option.Option<Job>, DatabaseError> =>
-        Effect.succeed(Option.none()),
-      peekNextQueued: harness.repository.peekNextQueued,
-    };
+    await enqueueFixtureJob(harness, DispatchJobId.claimRace);
     await Effect.runPromise(
-      dispatchOne({ ...harness.dependencies, repository }),
+      dispatchOne({
+        ...harness.dependencies,
+        repository: {
+          ...harness.repository,
+          /**
+           * Simulates a competing scheduler taking the job.
+           * @return {Effect.Effect<Option.Option<Job>>} Empty claim result.
+           */
+          claim: (): Effect.Effect<Option.Option<Job>> =>
+            Effect.succeed(Option.none()),
+        },
+      }),
     );
-    expect(harness.poolCalls.release).toBe(0);
+    expect(harness.poolCalls.release).toBe(DispatchCalls.release);
+    expect(harness.gatewayCalls.submit).toBe(DispatchCalls.empty);
   });
 
   test("holds the queue when no engine has capacity", async (): Promise<void> => {
-    const harness: WorkerHarness = openHarness({
+    const harness: WorkerHarness = openTrackedHarness({
       script: { responses: [completedRemoteJob()] },
     });
+    const queued: Job = await enqueueFixtureJob(
+      harness,
+      DispatchJobId.noCapacity,
+    );
     const pool: EnginePoolShape = {
       ...harness.dependencies.pool,
       reserve: (): Effect.Effect<Option.Option<EngineReservation>> =>
         Effect.succeed(Option.none()),
     };
-    await Effect.runPromise(
-      Effect.either(dispatchOne({ ...harness.dependencies, pool })),
+    await Effect.runPromise(dispatchOne({ ...harness.dependencies, pool }));
+    expect(
+      await Effect.runPromise(harness.repository.peekNextQueued()),
+    ).toEqual(Option.some({ id: queued.id, model: queued.request.model }));
+    expect(harness.gatewayCalls.submit).toBe(DispatchCalls.empty);
+  });
+
+  test("releases the reservation after a claim error", async (): Promise<void> => {
+    const harness: WorkerHarness = openTrackedHarness({
+      script: { responses: [completedRemoteJob()] },
+    });
+    const failure: DatabaseError = new DatabaseError({
+      message: TestFailureMessage.databaseLocked,
+    });
+    await enqueueFixtureJob(harness, DispatchJobId.claimError);
+    const attempted: Either.Either<void, DatabaseError> =
+      await Effect.runPromise(
+        Effect.either(
+          dispatchOne({
+            ...harness.dependencies,
+            repository: {
+              ...harness.repository,
+              /**
+               * Fails the write after an engine is reserved.
+               * @return {Effect.Effect<never, DatabaseError>} Claim failure.
+               */
+              claim: (): Effect.Effect<never, DatabaseError> =>
+                Effect.fail(failure),
+            },
+          }),
+        ),
+      );
+    expect(attempted).toEqual(Either.left(failure));
+    expect(harness.poolCalls.release).toBe(DispatchCalls.release);
+    expect(harness.gatewayCalls.submit).toBe(DispatchCalls.empty);
+  });
+
+  test("retries queue and lease recovery reads after transient repository failures", async (): Promise<void> => {
+    const harness: WorkerHarness = openTrackedHarness({
+      script: { responses: [completedRemoteJob()] },
+    });
+    const failure: DatabaseError = new DatabaseError({
+      message: TestFailureMessage.databaseLocked,
+    });
+    const queueRetried: Deferred.Deferred<void> = Effect.runSync(
+      Deferred.make<void>(),
     );
-    expect(harness.gatewayCalls.submit).toBe(0);
+    const recoveryRetried: Deferred.Deferred<void> = Effect.runSync(
+      Deferred.make<void>(),
+    );
+    let failedQueueRead: boolean = false;
+    let recoveryReads: number = DispatchCalls.empty;
+    const dependencies: DispatcherWorkerDependencies = {
+      ...harness.dependencies,
+      repository: {
+        ...harness.repository,
+        /**
+         * Fails the first scheduled read after startup.
+         * @return {Effect.Effect<readonly Job[], DatabaseError>} Running jobs.
+         */
+        listRunning: (): Effect.Effect<readonly Job[], DatabaseError> =>
+          Effect.suspend((): Effect.Effect<readonly Job[], DatabaseError> => {
+            recoveryReads += RetryRead.increment;
+            if (recoveryReads === RetryRead.firstScheduled)
+              return Effect.fail(failure);
+            if (recoveryReads === RetryRead.retried) {
+              return Deferred.succeed(recoveryRetried, undefined).pipe(
+                Effect.as([]),
+              );
+            }
+            return Effect.succeed([]);
+          }),
+        /**
+         * Fails the first queue read and signals on retry.
+         * @return {Effect.Effect<Option.Option<QueuedJobHead>, DatabaseError>}
+         * Queue head after the transient error.
+         */
+        peekNextQueued: (): Effect.Effect<
+          Option.Option<QueuedJobHead>,
+          DatabaseError
+        > =>
+          Effect.suspend(
+            (): Effect.Effect<Option.Option<QueuedJobHead>, DatabaseError> => {
+              if (failedQueueRead) {
+                return Deferred.succeed(queueRetried, undefined).pipe(
+                  Effect.as(Option.none()),
+                );
+              }
+              failedQueueRead = true;
+              return Effect.fail(failure);
+            },
+          ),
+      },
+    };
+    await Effect.runPromise(
+      Effect.raceFirst(
+        createDispatcher(dependencies).run,
+        Deferred.await(queueRetried).pipe(
+          Effect.zipRight(Deferred.await(recoveryRetried)),
+        ),
+      ).pipe(Effect.timeout(Duration.seconds(RetryRead.timeoutSeconds))),
+    );
+    expect(recoveryReads).toBe(RetryRead.retried);
+    expect(harness.gatewayCalls.submit).toBe(DispatchCalls.empty);
   });
 
   test("contains repository failures inside one loop iteration", async (): Promise<void> => {
-    const harness: WorkerHarness = openHarness({
+    const harness: WorkerHarness = openTrackedHarness({
       script: { responses: [completedRemoteJob()] },
     });
     const dependencies: DispatcherWorkerDependencies = {
       ...harness.dependencies,
       repository: {
         ...harness.repository,
+        /**
+         * Fails the recovery read.
+         * @return {Effect.Effect<readonly Job[], DatabaseError>} Read failure.
+         */
         listRunning: (): Effect.Effect<readonly Job[], DatabaseError> =>
           Effect.fail(
             new DatabaseError({ message: TestFailureMessage.databaseGone }),
@@ -113,10 +251,13 @@ describe("dispatcher scheduling loop", (): void => {
   });
 
   test("logs instead of throwing when incomplete recovery cannot be written", async (): Promise<void> => {
-    const harness: WorkerHarness = openHarness({
+    const harness: WorkerHarness = openTrackedHarness({
       script: { responses: [completedRemoteJob()] },
     });
-    const job: Job = await claimFixtureJob(harness, "recover-write-failure");
+    const job: Job = await claimFixtureJob(
+      harness,
+      DispatchJobId.recoveryWriteFailure,
+    );
     await Effect.runPromise(
       recoverRemoteJob(job, {
         ...harness.dependencies,
@@ -129,6 +270,6 @@ describe("dispatcher scheduling loop", (): void => {
         },
       }),
     );
-    expect(true).toBe(true);
+    expect((await readJob(harness, job.id)).status).toBe(JobStatus.running);
   });
 });

@@ -31,6 +31,18 @@ interface ApiApp {
 /** Authorization header matching the fixture API key. */
 const AuthHeader = { authorization: TestCaller.bearerHeader } as const;
 
+/** Wire values used by the real HTTP fixture. */
+const ApiFixture = {
+  admissionHook: "preHandler",
+  pngHeaderSize: 24,
+} as const;
+
+/**
+ * Gates an admitted fixture upload before its handler runs.
+ * @return {Promise<void>} Releases the awaiting handler.
+ */
+type UploadGate = () => Promise<void>;
+
 /**
  * Boots every public route over one real application runtime.
  *
@@ -40,11 +52,13 @@ const AuthHeader = { authorization: TestCaller.bearerHeader } as const;
  *
  * @param {ApiApp[]} opened - Mutable list the caller closes afterwards.
  * @param {Parameters<typeof createRuntimeHarness>[0]} options - Runtime options.
+ * @param {UploadGate | undefined} onUpload - Gates the upload handler.
  * @returns {Promise<NestFastifyApplication>} Initialized application.
  */
 const openApiApp = async (
   opened: ApiApp[],
   options: Parameters<typeof createRuntimeHarness>[0] = {},
+  onUpload?: UploadGate,
 ): Promise<NestFastifyApplication> => {
   const harness: RuntimeHarness = createRuntimeHarness(options);
   const moduleRef: TestingModule = await Test.createTestingModule({
@@ -63,7 +77,16 @@ const openApiApp = async (
   // upgrades because it is registered after the plugin that teaches Fastify
   // what `websocket: true` means, and the shutdown hooks only see every
   // request because they go on before any route exists.
-  registerProgressSocket(adapter, harness.runtime, harness.config);
+  registerProgressSocket(adapter, harness.runtime);
+  if (onUpload) {
+    adapter
+      .getInstance()
+      .addHook(ApiFixture.admissionHook, (request) =>
+        request.url === TestRoute.imageCollection
+          ? onUpload()
+          : Promise.resolve(),
+      );
+  }
   const app: NestFastifyApplication =
     moduleRef.createNestApplication<NestFastifyApplication>(adapter);
   await app.init();
@@ -107,6 +130,19 @@ const warmCatalog = (
   });
 
 /**
+ * Builds a PNG header accepted by the image upload route.
+ * @return {Uint8Array<ArrayBuffer>} Local upload fixture.
+ */
+const createFixturePng = (): Uint8Array<ArrayBuffer> => {
+  const png: Uint8Array<ArrayBuffer> = new Uint8Array(ApiFixture.pngHeaderSize);
+  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  const view: DataView = new DataView(png.buffer);
+  view.setUint32(16, 512);
+  view.setUint32(20, 512);
+  return png;
+};
+
+/**
  * Uploads one header-only PNG through the real upload route.
  *
  * @param {NestFastifyApplication} app - Booted application.
@@ -114,19 +150,13 @@ const warmCatalog = (
  */
 const uploadImage = (
   app: NestFastifyApplication,
-): Promise<LightMyRequestResponse> => {
-  const png: Uint8Array = new Uint8Array(24);
-  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
-  const view: DataView = new DataView(png.buffer);
-  view.setUint32(16, 512);
-  view.setUint32(20, 512);
-  return app.inject({
+): Promise<LightMyRequestResponse> =>
+  app.inject({
     headers: { ...AuthHeader, "content-type": OutputMimeType.png },
     method: TestHttpMethod.post,
-    payload: Buffer.from(png),
+    payload: Buffer.from(createFixturePng()),
     url: TestRoute.imageCollection,
   });
-};
 
 /**
  * Opens a real listener, which `inject` deliberately does not.
@@ -147,6 +177,7 @@ export type { ApiApp };
 export {
   AuthHeader,
   closeApiApps,
+  createFixturePng,
   listenApiApp,
   openApiApp,
   uploadImage,

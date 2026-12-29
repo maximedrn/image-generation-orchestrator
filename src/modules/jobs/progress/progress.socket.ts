@@ -1,4 +1,3 @@
-import type { PlatformConfig } from "@app/core/config/config.types";
 import type { DatabaseError } from "@app/core/errors/error.types";
 import {
   HttpErrorCode,
@@ -8,14 +7,16 @@ import {
 } from "@app/core/http/http.constants";
 import type { AppRuntime } from "@app/core/runtime/runtime.types";
 import { SecurityService } from "@app/core/security/security.service";
-import { JobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { JobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
 import type { Job } from "@app/modules/jobs/job.types";
+import { changesFrom, watchJob } from "@app/modules/jobs/job-changes";
 import {
   InitialSubscriberSequence,
   OpenSocketState,
   ProgressCloseCode,
   ProgressCloseReason,
+  ProgressSocketEvent,
 } from "@app/modules/jobs/progress/progress.constants";
 import {
   isTerminalFrame,
@@ -26,7 +27,7 @@ import { releaseUpgradedConnections } from "@app/modules/jobs/progress/progress-
 import websocketPlugin from "@fastify/websocket";
 import { HttpStatus } from "@nestjs/common";
 import type { FastifyAdapter } from "@nestjs/platform-fastify";
-import { Effect, Option } from "effect";
+import { Effect, type Fiber, FiberId, Option, Stream } from "effect";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
 /**
@@ -39,6 +40,16 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
  */
 interface ProgressSocket {
   readonly close: (code: number, reason: string) => void;
+  /**
+   * Registers a finalizer for the progress connection.
+   * @param {typeof ProgressSocketEvent.close} event - Socket close event.
+   * @param {VoidFunction} listener - The subscription finalizer.
+   * @return {void} Attaches the one-time callback.
+   */
+  readonly once: (
+    event: typeof ProgressSocketEvent.close,
+    listener: VoidFunction,
+  ) => void;
   readonly readyState: number;
   readonly send: (data: string) => void;
 }
@@ -69,9 +80,7 @@ const readJob = (
 /**
  * Sends one frame when the job has moved past what this subscriber has seen.
  *
- * The sequence check is here as well as in the consumer because the platform
- * re-reads the row on a timer: most reads find nothing new, and a frame per
- * tick regardless would turn a courtesy into a firehose.
+ * Changes committed together may share a snapshot.
  *
  * @param {ProgressSocket} socket - Open subscriber socket.
  * @param {SubscriptionState} state - What this subscriber has been sent.
@@ -95,62 +104,52 @@ const deliver = (
 };
 
 /**
- * Reads a snapshot on connect, then follows the job while the socket is open.
- *
- * The row is re-read rather than pushed to. That makes the snapshot a
- * subscriber gets on connect and the stream it gets afterwards one code path,
- * where a push bus needs both a bus and a separate catch-up branch -- and the
- * catch-up branch is the one that only runs on reconnect, so it is the least
- * exercised and the most likely to be wrong. The cost is one primary-key read
- * per open socket per tick against a local file.
- *
+ * Reads the current job after subscribing, then observes committed changes.
  * @param {ProgressSocket} socket - Freshly upgraded subscriber socket.
  * @param {string} jobId - Job the subscriber named in the URL.
- * @param {AppRuntime} runtime - Runtime the repository lives in.
- * @param {number} intervalMs - How often the row is re-read.
- * @returns {void} The subscription runs until the socket closes.
+ * @param {AppRuntime} runtime - Runtime owning the job repository.
+ * @returns {void} Attaches the subscription to the socket lifetime.
  */
 const followJob = (
   socket: ProgressSocket,
   jobId: string,
   runtime: AppRuntime,
-  intervalMs: number,
 ): void => {
-  const state: SubscriptionState = {
-    lastSequence: InitialSubscriberSequence,
-  };
-  let reading: boolean = false;
-  const poll = (): void => {
-    if (socket.readyState !== OpenSocketState) {
-      clearInterval(timer);
-      return;
-    }
-    if (reading) return;
-    reading = true;
-    runtime.runPromise(readJob(jobId)).then(
-      (found: Option.Option<Job>): void => {
-        reading = false;
-        if (socket.readyState !== OpenSocketState) return;
-        if (Option.isNone(found)) {
-          clearInterval(timer);
-          socket.close(
-            ProgressCloseCode.policy,
-            ProgressCloseReason.unknownJob,
-          );
-          return;
-        }
-        deliver(socket, state, found.value);
-      },
-      // A database blip is not news about the job. The socket stays open and
-      // the next tick asks again, because the alternative -- closing -- looks
-      // to a subscriber exactly like the job having ended.
-      (): void => {
-        reading = false;
-      },
-    );
-  };
-  const timer: Timer = setInterval(poll, intervalMs);
-  poll();
+  const state: SubscriptionState = { lastSequence: InitialSubscriberSequence };
+  const fiber: Fiber.RuntimeFiber<void> = runtime.runFork(
+    changesFrom(
+      (changed: VoidFunction): VoidFunction => watchJob(jobId, changed),
+    ).pipe(
+      Stream.mapEffect(() => readJob(jobId)),
+      Stream.runForEachWhile(
+        (job: Option.Option<Job>): Effect.Effect<boolean> =>
+          Effect.sync((): boolean => {
+            if (socket.readyState !== OpenSocketState) return false;
+            if (Option.isNone(job)) {
+              socket.close(
+                ProgressCloseCode.policy,
+                ProgressCloseReason.unknownJob,
+              );
+              return false;
+            }
+            deliver(socket, state, job.value);
+            return socket.readyState === OpenSocketState;
+          }),
+      ),
+      Effect.catchAll(
+        (): Effect.Effect<void> =>
+          Effect.sync((): void => {
+            socket.close(
+              ProgressCloseCode.retry,
+              ProgressCloseReason.unavailable,
+            );
+          }),
+      ),
+    ),
+  );
+  socket.once(ProgressSocketEvent.close, (): void =>
+    fiber.unsafeInterruptAsFork(FiberId.none),
+  );
 };
 
 /**
@@ -208,13 +207,11 @@ const authorizeUpgrade = async (
  *
  * @param {FastifyAdapter} adapter - Fastify HTTP adapter being configured.
  * @param {AppRuntime} runtime - Runtime the repository and security live in.
- * @param {PlatformConfig} config - Fully validated startup configuration.
  * @returns {void} The adapter is configured in place.
  */
 const registerProgressSocket = (
   adapter: FastifyAdapter,
   runtime: AppRuntime,
-  config: PlatformConfig,
 ): void => {
   // `@nestjs/platform-fastify` pins its own copy of Fastify, and
   // `@fastify/websocket` declares `websocket: true` and the handler signature
@@ -244,7 +241,6 @@ const registerProgressSocket = (
           socket as unknown as ProgressSocket,
           parameters[HttpParameter.jobId] ?? "",
           runtime,
-          config.queue.pollIntervalMs,
         );
       },
     );

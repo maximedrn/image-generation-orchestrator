@@ -7,16 +7,16 @@ import type {
   JobRow,
   ResultRow,
 } from "@app/infrastructure/database/database.schema";
-import {
-  JobCreateRequestSchema,
-  JobStatusSchema,
-} from "@app/modules/jobs/job.schema";
 import type {
   Job,
   JobCreateRequest,
   JobResult,
   JobStatusValue,
 } from "@app/modules/jobs/job.types";
+import {
+  JobCreateRequestSchema,
+  JobStatusSchema,
+} from "@app/modules/jobs/request/job.schema";
 import { Effect, Option, Schema } from "effect";
 
 /**

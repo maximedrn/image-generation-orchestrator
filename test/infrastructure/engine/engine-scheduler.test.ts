@@ -43,7 +43,7 @@ import {
   TestIdentifier,
 } from "@test/fixtures/platform.fixture";
 import { TestRemoteJobId, TestTempRoot } from "@test/fixtures/test.constants";
-import { Effect, Either, Layer, Option } from "effect";
+import { Effect, Either, Layer, Option, Stream } from "effect";
 
 /** Identifier of the second engine used to exercise least-loaded ordering. */
 const SecondEngineId: string = "engine-b";
@@ -83,6 +83,11 @@ const RecordingAdapter: EngineGatewayShape = {
     }),
   capabilities: (_engine: EngineConfig): Effect.Effect<EngineCapabilities> =>
     Effect.succeed(createCapabilitiesFixture()),
+  /**
+   * Supplies the simulated engine stream.
+   * @return {Stream.Stream<EngineJob, EngineGatewayError>} Fixture updates.
+   */
+  observe: () => Stream.empty,
   poll: (
     _engine: EngineConfig,
     remoteJobId: string,
@@ -237,8 +242,7 @@ describe("engine scheduler service", (): void => {
         ),
       ),
     );
-    expect(views).toHaveLength(1);
-    expect(views[0]?.health).toBe(EngineHealth.healthy);
+    expect(views).toMatchObject([{ health: EngineHealth.healthy }]);
   });
 
   test("builds the gateway service with the stable-diffusion adapter registered", async (): Promise<void> => {

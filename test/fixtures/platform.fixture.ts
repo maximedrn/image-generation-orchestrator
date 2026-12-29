@@ -44,6 +44,7 @@ const TestCallback = {
 
 /** Canonical identifiers shared by every deterministic test. */
 const TestIdentifier = {
+  controlNet: "openpose",
   engine: "engine-a",
   image: "img_00000000-0000-4000-8000-000000000001",
   lora: "detail-tweaker",
@@ -54,7 +55,7 @@ const TestIdentifier = {
 
 /** Every capability the fixture model declares, so a suite can use any of them. */
 const TestModelFeatures: readonly ModelFeatureValue[] = [
-  ModelFeature.controlNet,
+  ModelFeature.multiControlNet,
   ModelFeature.hires,
   ModelFeature.imageToImage,
   ModelFeature.inpaint,
@@ -203,7 +204,41 @@ const createTestDatabase = (): DatabaseServiceShape => {
   return { client, database };
 };
 
+/** Root obstructed by a regular file, portable across platforms. */
+interface BlockedStorageRoot {
+  readonly blocker: Bun.BunFile;
+  readonly root: string;
+}
+
+/** Names for the temporary obstruction and its requested child path. */
+const BlockedStorage = {
+  child: "storage",
+  contents: "file blocking a storage directory",
+  marker: "platform-blocker-",
+  pathSeparator: "/",
+} as const;
+
+/**
+ * Creates a regular file where a storage parent directory is required.
+ * @return {Promise<BlockedStorageRoot>} A path and its cleanup handle.
+ */
+const createBlockedStorageRoot = async (): Promise<BlockedStorageRoot> => {
+  const parent: string = [
+    TestTempRoot,
+    BlockedStorage.marker + crypto.randomUUID(),
+  ].join(BlockedStorage.pathSeparator);
+  const blocker: Bun.BunFile = Bun.file(parent);
+  await Bun.write(blocker, BlockedStorage.contents);
+  return {
+    blocker,
+    root: [parent, BlockedStorage.child].join(BlockedStorage.pathSeparator),
+  };
+};
+
+export type { BlockedStorageRoot };
+
 export {
+  createBlockedStorageRoot,
   createInputImageFixture,
   createJobFixture,
   createPlatformConfigFixture,

@@ -2,7 +2,7 @@ import type { PlatformConfig } from "@app/core/config/config.types";
 import { createRateLimiter } from "@app/core/security/rate-limit.service";
 import type { RateLimiterShape } from "@app/core/security/security.interface";
 import type { DatabaseServiceShape } from "@app/infrastructure/database/database.types";
-import { createJobRepository } from "@app/infrastructure/database/repository/job-repository.service";
+import { createJobRepository } from "@app/infrastructure/database/repository/jobs/job-repository.service";
 import type { InputImage } from "@app/modules/images/image.types";
 import type {
   JobRepositoryShape,

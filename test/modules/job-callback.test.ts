@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { PlatformConfig } from "@app/core/config/config.types";
 import { ErrorTag } from "@app/core/errors/error.constants";
 import { JobMessage, JobSchemaLimits } from "@app/modules/jobs/job.constants";
-import { JobCreateRequestSchema } from "@app/modules/jobs/job.schema";
 import type { JobCreateRequest } from "@app/modules/jobs/job.types";
+import { JobCreateRequestSchema } from "@app/modules/jobs/request/job.schema";
 import { createJobServiceFixture } from "@test/fixtures/job-service.fixture";
 import {
   createPlatformConfigFixture,

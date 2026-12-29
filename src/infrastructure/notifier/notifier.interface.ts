@@ -3,7 +3,7 @@ import type {
   CallbackDelivery,
   DeliverySettlement,
 } from "@app/infrastructure/notifier/notifier.types";
-import type { Effect } from "effect";
+import type { Effect, Option } from "effect";
 
 /** Vendor-neutral port over the durable callback outbox. */
 interface CallbackRepositoryShape {
@@ -11,6 +11,11 @@ interface CallbackRepositoryShape {
     nowIso: string,
     leaseUntil: string,
   ) => Effect.Effect<readonly CallbackDelivery[], DatabaseError>;
+  /**
+   * Finds the earliest pending retry or claim expiry.
+   * @return {Effect.Effect<Option.Option<string>, DatabaseError>} UTC deadline.
+   */
+  readonly nextDue: () => Effect.Effect<Option.Option<string>, DatabaseError>;
   readonly settle: (
     settlement: DeliverySettlement,
     nowIso: string,

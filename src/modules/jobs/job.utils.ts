@@ -104,7 +104,6 @@ const referencedImageIds = (request: JobCreateRequest): readonly string[] => {
       ? request.image
       : undefined,
     request.mode === JobMode.inpaint ? request.mask : undefined,
-    request.controlNet?.image,
     ...(request.controlNets ?? []).map(
       (control: JobControlNetSelection): JobImageReference => control.image,
     ),

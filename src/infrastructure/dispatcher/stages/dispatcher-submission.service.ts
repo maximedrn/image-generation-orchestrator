@@ -3,8 +3,8 @@ import { DispatcherMessage } from "@app/infrastructure/dispatcher/dispatcher.con
 
 import { createLeaseDeadline } from "@app/infrastructure/dispatcher/dispatcher.helpers";
 import type { DispatcherWorkerDependencies } from "@app/infrastructure/dispatcher/dispatcher.types";
+import { observeRemoteJob } from "@app/infrastructure/dispatcher/stages/dispatcher-observe.service";
 import { retryOrFailJob } from "@app/infrastructure/dispatcher/stages/dispatcher-persistence.service";
-import { pollRemoteJob } from "@app/infrastructure/dispatcher/stages/dispatcher-poll.service";
 import type { ResolutionError } from "@app/infrastructure/dispatcher/stages/dispatcher-resolution.service";
 import type { EngineGatewayError } from "@app/infrastructure/engine/engine.interface";
 import type {
@@ -240,7 +240,7 @@ const bindOrCancelSubmittedJob = (
  * @param {EngineReservation} reservation - Held engine reservation.
  * @param {EngineSubmission} submission - Accepted remote job.
  * @param {DispatcherWorkerDependencies} dependencies - Worker dependencies.
- * @returns {Effect.Effect<void>} Contained remote polling lifecycle.
+ * @returns {Effect.Effect<void>} Contained remote job lifecycle.
  */
 const pollBoundSubmission = (
   job: Job,
@@ -248,7 +248,7 @@ const pollBoundSubmission = (
   submission: EngineSubmission,
   dependencies: DispatcherWorkerDependencies,
 ): Effect.Effect<void> =>
-  pollRemoteJob(
+  observeRemoteJob(
     job,
     {
       consecutiveFailures: 0,

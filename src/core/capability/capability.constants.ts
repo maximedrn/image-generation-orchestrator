@@ -7,7 +7,6 @@
  * renaming one capability cannot silently reinterpret another layer.
  */
 const CapabilityWord = {
-  controlNet: "control-net",
   hires: "hires",
   imageToImage: "image-to-image",
   inpaint: "inpaint",

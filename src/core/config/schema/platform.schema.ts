@@ -166,7 +166,6 @@ const ModelSchema = Schema.Struct({
   features: Schema.optionalWith(
     Schema.Array(
       Schema.Literal(
-        ModelFeature.controlNet,
         ModelFeature.hires,
         ModelFeature.imageToImage,
         ModelFeature.inpaint,

@@ -8,15 +8,15 @@ import {
 import type { JobRow } from "@app/infrastructure/database/database.schema";
 import { jobs, results } from "@app/infrastructure/database/database.schema";
 import type { PlatformDatabase } from "@app/infrastructure/database/database.types";
-import { enqueueDelivery } from "@app/infrastructure/database/repository/callback-repository.helpers";
+import { enqueueDelivery } from "@app/infrastructure/database/repository/callbacks/callback-repository.helpers";
 import {
   decodeOptionalJobRow,
   runDatabase,
-} from "@app/infrastructure/database/repository/job-repository.helpers";
+} from "@app/infrastructure/database/repository/jobs/job-repository.helpers";
 import {
   advanceProgressSequence,
   toJobUpdate,
-} from "@app/infrastructure/database/repository/job-transition.helpers";
+} from "@app/infrastructure/database/repository/jobs/job-transition.helpers";
 import { JobStatus } from "@app/modules/jobs/job.constants";
 import { currentIsoTimestamp } from "@app/modules/jobs/job.factory";
 import type {

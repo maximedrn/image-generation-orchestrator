@@ -7,7 +7,7 @@ import {
   jobs,
 } from "@app/infrastructure/database/database.schema";
 import type { PlatformDatabase } from "@app/infrastructure/database/database.types";
-import { runDatabase } from "@app/infrastructure/database/repository/job-repository.helpers";
+import { runDatabase } from "@app/infrastructure/database/repository/jobs/job-repository.helpers";
 import type { InputImage } from "@app/modules/images/image.types";
 import { JobStatus } from "@app/modules/jobs/job.constants";
 import { and, asc, eq, inArray, lt, notInArray } from "drizzle-orm";

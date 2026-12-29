@@ -92,7 +92,6 @@ const EngineBackend = {
  * platform can only know about them because the deployment says so.
  */
 const ModelFeature = {
-  controlNet: CapabilityWord.controlNet,
   hires: CapabilityWord.hires,
   imageToImage: CapabilityWord.imageToImage,
   inpaint: CapabilityWord.inpaint,
