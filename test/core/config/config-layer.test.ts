@@ -21,6 +21,9 @@ const CallbackEndpoint = {
   receiver: "https://callbacks.example.test/generation",
 } as const;
 
+/** Directory suffix kept inside the temporary root of the test process. */
+const ConfigStorage = { suffix: "/platform-wiring" } as const;
+
 /** Checkpoint documented in the minimal configuration below. */
 const ConfigCheckpoint = {
   digest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -59,7 +62,7 @@ callbacks:
   timeoutSeconds: 5
 storage:
   inputRetentionHours: 24
-  root: "${TestTempRoot}/platform-wiring"
+  root: ${JSON.stringify(TestTempRoot + ConfigStorage.suffix)}
 queue:
   leaseSeconds: 120
   maxAttempts: 3

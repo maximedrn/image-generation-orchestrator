@@ -6,6 +6,7 @@ import type { JobRepositoryShape } from "@app/modules/jobs/job.interface";
 import type { Job, JobResponse } from "@app/modules/jobs/job.types";
 import {
   ProgressCloseCode,
+  ProgressDrain,
   ProgressEventType,
 } from "@app/modules/jobs/progress/progress.constants";
 import type { ProgressFrame } from "@app/modules/jobs/progress/progress.types";
@@ -40,7 +41,16 @@ const OpenApps: ApiApp[] = [];
 /** Running-job ceiling wide enough that a manual claim is never refused. */
 const AmpleCapacity: number = 4;
 
-afterEach((): Promise<void> => closeApiApps(OpenApps));
+/** Time for the listener and runtime to close after draining HTTP requests. */
+const ShutdownTest = { marginMs: 2000 } as const;
+
+/** Deadline shared by explicit and automatic fixture shutdown. */
+const ShutdownTestTimeoutMs: number =
+  ProgressDrain.timeoutMs + ProgressDrain.flushMs + ShutdownTest.marginMs;
+
+afterEach((): Promise<void> => closeApiApps(OpenApps), {
+  timeout: ShutdownTestTimeoutMs,
+});
 
 /**
  * Boots one application on a real port.
@@ -247,52 +257,54 @@ describe("job progress over a websocket", (): void => {
     subscription.stop();
   });
 
-  test("shutting down after a socket still lets a request finish", async (): Promise<void> => {
-    // Releasing an upgraded connection means releasing every connection, so
-    // shutdown waits for the ordinary ones first. Without that wait the price
-    // of anyone having opened a progress socket would be that every request
-    // in flight at deploy time is reset.
-    const arrived: PromiseWithResolvers<void> = Promise.withResolvers<void>();
-    const release: PromiseWithResolvers<void> = Promise.withResolvers<void>();
-    const baseUrl: string = await listenApiApp(
-      await openApiApp(OpenApps, {}, (): Promise<void> => {
-        arrived.resolve();
-        return release.promise;
-      }),
-    );
-    const jobId: string = await admitJob(0);
-    const repository: JobRepositoryShape = await repositoryOf(0);
-    await Effect.runPromise(
-      repository.claim(jobId, TestInstant.farFuture, AmpleCapacity),
-    );
-    const subscription: ProgressSubscription = subscribeToProgress(
-      baseUrl,
-      jobId,
-      AuthHeader.authorization,
-    );
-    await subscription.waitFor(
-      (candidate: ProgressFrame): boolean =>
-        candidate.type === ProgressEventType.started,
-    );
-    const entry: ApiApp | undefined = OpenApps[0];
-    if (Predicate.isUndefined(entry)) throw new Error("no application is open");
-    const upload: Promise<Response> = fetch(
-      `${baseUrl}${TestRoute.imageCollection}`,
-      {
-        body: createFixturePng(),
-        headers: {
-          ...AuthHeader,
-          [HttpHeader.contentType]: OutputMimeType.png,
+  test(
+    "shutting down after a socket still lets a request finish",
+    async (): Promise<void> => {
+      // Releasing an upgraded connection means releasing every connection, so
+      // shutdown waits for the ordinary ones first. Without that wait the price
+      // of anyone having opened a progress socket would be that every request
+      // in flight at deploy time is reset.
+      const arrived: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+      const release: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+      const baseUrl: string = await listenApiApp(
+        await openApiApp(OpenApps, {}, (): Promise<void> => {
+          arrived.resolve();
+          return release.promise;
+        }),
+      );
+      const jobId: string = await admitJob(0);
+      const repository: JobRepositoryShape = await repositoryOf(0);
+      await Effect.runPromise(
+        repository.claim(jobId, TestInstant.farFuture, AmpleCapacity),
+      );
+      const subscription: ProgressSubscription = subscribeToProgress(
+        baseUrl,
+        jobId,
+        AuthHeader.authorization,
+      );
+      await subscription.waitFor(
+        (candidate: ProgressFrame): boolean =>
+          candidate.type === ProgressEventType.started,
+      );
+      const upload: Promise<Response> = fetch(
+        `${baseUrl}${TestRoute.imageCollection}`,
+        {
+          body: createFixturePng(),
+          headers: {
+            ...AuthHeader,
+            [HttpHeader.contentType]: OutputMimeType.png,
+          },
+          method: TestHttpMethod.post,
         },
-        method: TestHttpMethod.post,
-      },
-    );
-    await arrived.promise;
-    const closed: Promise<void> = entry.app.close();
-    release.resolve();
-    expect((await upload).status).toBe(HttpStatus.CREATED);
-    await closed;
-  });
+      );
+      await arrived.promise;
+      const closed: Promise<void> = closeApiApps(OpenApps);
+      release.resolve();
+      expect((await upload).status).toBe(HttpStatus.CREATED);
+      await closed;
+    },
+    ShutdownTestTimeoutMs,
+  );
 
   test("what it reports is what the row says, not what it inferred", async (): Promise<void> => {
     // The socket reads the durable row rather than being pushed to, which is
@@ -335,5 +347,6 @@ describe("job progress over a websocket", (): void => {
         ),
     );
     expect(settled?.status).toBe(JobStatus.succeeded);
+    expect(await subscription.closed).toBe(ProgressCloseCode.normal);
   });
 });
