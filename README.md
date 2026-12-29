@@ -42,8 +42,6 @@ Built with **NestJS + Fastify**, **Effect**, **Drizzle + SQLite**, and **Bun**. 
 | Vulkan  | `vulkan` |
 | Metal   | external |
 
-Metal runs through an external `sd-server` configured with `ENGINE_URL`.
-
 ## Prerequisites
 
 - [Bun](https://bun.sh/)
@@ -61,7 +59,8 @@ flowchart LR
     E["stable-diffusion.cpp"]
 
     A --> B --> C --> D --> E
-    E --> B
+    E -->|Job events over SSE| D
+    B -->|Progress over WebSocket| A
 ```
 
 ## Setup
@@ -69,6 +68,7 @@ flowchart LR
 ```bash
 bun install
 cp .env.example .env
+cp config/config.example.yaml config/config.yaml
 ```
 
 Configure at least:
@@ -77,41 +77,65 @@ Configure at least:
 PLATFORM_API_KEY=[API_KEY]
 ```
 
-Models can be placed in the configured model directory or downloaded automatically:
+Configure the checkpoint and ControlNet files under `assets` in your
+`config/config.yaml`.
 
-```env
-MODEL__SD15=https://huggingface.co/.../model.safetensors
-```
+### Configuration and secrets
+
+The [configuration example](config/config.example.yaml) is the
+starting point for the ignored local YAML. Use `PLATFORM_CONFIG` when
+mounting a different file. Put API and callback signing keys in the ignored
+`.env` file for a local launch.
+`SECRETS_MODE=local` is the default.
+
+For Infisical, set `SECRETS_MODE=infisical` and provide the machine identity
+settings listed in [the dotenv template](.env.example). The service uses
+the official `@infisical/sdk` package. Grant read access
+to `/services/generation` in the selected project and environment.
+`PLATFORM_API_KEY` is required. Set `PLATFORM_CALLBACK_SECRET` when using
+signed callbacks. Infisical also accepts `PLATFORM_CALLBACK_URL` and an
+optional multiline `PLATFORM_CONFIG_YAML` in that folder. When the YAML entry
+is absent, the service reads the local public YAML.
+
+Use an HTTPS vault URL. For a private CA, mount its PEM certificate and
+set `NODE_EXTRA_CA_CERTS` to the mounted path before starting Bun.
+The process reads the vault at startup. A restart picks up changes and
+an unavailable vault stops startup in Infisical mode. The Stable Diffusion
+guide engine has its own startup credential. Keep `SD_GUIDE_API_KEY`
+aligned with the application key when using guides.
 
 ## Models
 
-`sd-server` fixes its checkpoint, ControlNet model, VAE and embeddings when it starts. A model alias is therefore **one loaded set of weights**, not one checkpoint file: every combination you want to offer is its own engine process and its own alias.
+Use `assets.checkpoints` to declare the inventory. Each request selects a
+checkpoint by its ID in `model`. Supply the desired named ControlNets in the
+ordered `controlNets` array with their guide image references and strengths.
+The same engine switches checkpoints between jobs. Entries under `models`
+declare the capabilities of each checkpoint.
 
-```yaml
-models:
-  realistic-vision:
-    maxWidth: 2048
-    maxHeight: 2048
-    features: [ "image-to-image", "inpaint", "lora", "hires" ]
-  realistic-vision-depth:
-    maxWidth: 2048
-    maxHeight: 2048
-    features: [ "control-net", "image-to-image", "inpaint", "lora" ]
+For an SDXL inpainting checkpoint, set `family: sdxl` in its `models` entry.
+Omitting `family` selects SD 1.x. Register SDXL guides in `assets.controlnets`
+with the suffix `-sdxl`, for example `depth-sdxl` with the file
+`controlnets/depth-sdxl.safetensors`. The client requests `depth` for both
+families. The catalog only exposes guides registered for that checkpoint's
+family. The adapter selects the corresponding native recipe and weights,
+preserving each guide's order, strength and prompt priority.
+The bundled server retains weights while the checkpoint is unchanged. Switching
+checkpoints releases the previous model and guides before loading the new ones,
+so both sets of weights do not have to fit in GPU memory together.
 
-engines:
-  - id: "primary"
-    models: [ "realistic-vision" ]
-    url: "http://engine:8080"
-    # …
-  - id: "depth"
-    models: [ "realistic-vision-depth" ]
-    url: "http://engine-depth:8080"
-    # …
-```
+Each asset has a local `file` and `sha256`. Add a public HTTPS `url` for
+automatic download. Stage files without a URL under `MODEL_DIRECTORY`,
+which defaults to `./models` in Docker.
+The application stages the downloads before the bundled engine starts.
 
-`features` is what the platform validates a request against, so it must match the flags the engine was launched with. A request using anything the alias does not declare is rejected before it is queued, and readiness warns when an engine does not report a capability one of its aliases promises.
+After changing the model inventory, recreate the app and the engine with
+the desired accelerator profile. The native API can use the same YAML with a
+separately launched engine. When running natively, set `MODEL_DIRECTORY` to
+where the model files should be stored.
 
-What is selectable _within_ an alias - LoRAs, samplers, schedulers, upscalers - is discovered from the engine and published by [`/v1/models`](#list-available-models).
+`features` describes what each checkpoint supports. The platform validates requests against those capabilities before they enter the queue. Readiness also requires a native engine with per-job checkpoint selection and job event streaming.
+
+The engine publishes available ControlNets, LoRAs, samplers, schedulers and upscalers through [`/v1/models`](#list-available-models).
 
 ## Quickstart
 
@@ -124,7 +148,19 @@ docker compose --profile [cpu|cuda|rocm|vulkan] up -d
 ### Development
 
 ```bash
-bun run dev
+# Build the standalone API and select the CPU engine.
+docker compose --file docker-compose.dev.yaml --profile cpu up --build --detach
+```
+
+### AMD ROCm under WSL
+
+Set `WSL_ROCM_ARCH` to the GPU's LLVM target and `WSL_ROCM_DRIVER_DIRECTORY`
+to the directory containing the compatible `librocdxg.so` and `dids.conf`
+files. Set `ENGINE_BACKEND=rocm` in the same `.env`. Docker also needs the WSL
+`/dev/dxg` device and `libdxcore.so`.
+
+```bash
+docker compose --file docker-compose.dev.yaml --profile rocm-wsl up --build --detach
 ```
 
 ## API
@@ -185,9 +221,8 @@ never parses `message`:
 
 ### List available models
 
-Everything needed to compose a request: what each alias can do, how large it
-goes, and what it offers to select. Poll it before building a request rather
-than hard-coding names.
+Fetch the checkpoint capabilities, dimension limits and selectable names
+before building a request.
 
 ```bash
 curl http://localhost:3000/v1/models \
@@ -198,8 +233,15 @@ curl http://localhost:3000/v1/models \
 [
   {
     "available": true,
-    "features": ["image-to-image", "inpaint", "lora", "hires"],
-    "id": "realistic-vision",
+    "controlNetModels": ["example-control-a", "example-control-b"],
+    "features": [
+      "image-to-image",
+      "inpaint",
+      "multi-control-net",
+      "lora",
+      "hires"
+    ],
+    "id": "example-inpaint",
     "loras": [{ "name": "detail-tweaker" }],
     "maxHeight": 2048,
     "maxWidth": 2048,
@@ -262,7 +304,10 @@ Accepts the request into the durable queue and returns immediately with status `
 | `image-to-image` | `image`            | Repaints an existing image      |
 | `inpaint`        | `image` and `mask` | Repaints only the masked region |
 
-Everything else is an optional modifier that combines with any mode: `loras`, `controlNet`, `ipAdapter`, `referenceImages`, `hires`, `sampler`, `scheduler`, `clipSkip`, `eta` and `guidance`.
+Choose a checkpoint explicitly in `model`. For inpainting, supply any
+ControlNets in the desired order through `controlNets`. Each entry names a
+ControlNet, a guide image and its strength. `hires` cannot be combined with
+`controlNets`.
 
 ```bash
 curl -X POST http://localhost:3000/v1/jobs \
@@ -272,7 +317,7 @@ curl -X POST http://localhost:3000/v1/jobs \
       "cfgScale": 7,
       "count": 1,
       "height": 1024,
-      "model": "default",
+      "model": "example-inpaint",
       "negativePrompt": "blurry, low quality",
       "outputFormat": "png",
       "prompt": "a lighthouse in a storm",
@@ -282,19 +327,29 @@ curl -X POST http://localhost:3000/v1/jobs \
     }'
 ```
 
-A request combining img2img, ControlNet, a LoRA and a hires pass is the same route with more fields:
+This inpainting request uses two named ControlNets on the same checkpoint.
 
 ```json
 {
   "cfgScale": 7,
-  "controlNet": { "image": { "imageId": "img_c1…" }, "strength": 0.9 },
+  "controlNets": [
+    {
+      "model": "example-control-a",
+      "image": { "imageId": "img_pose…" },
+      "strength": 0.9
+    },
+    {
+      "model": "example-control-b",
+      "image": { "imageId": "img_depth…" },
+      "strength": 0.5
+    }
+  ],
   "count": 1,
   "height": 1024,
-  "hires": { "denoisingStrength": 0.4, "scale": 2, "steps": 15 },
   "image": { "imageId": "img_5c0b…" },
-  "loras": [{ "name": "detail-tweaker", "weight": 0.8 }],
-  "mode": "image-to-image",
-  "model": "realistic-vision-depth",
+  "mask": { "imageId": "img_mask…" },
+  "mode": "inpaint",
+  "model": "example-inpaint",
   "prompt": "a lighthouse in a storm",
   "sampler": "euler_a",
   "steps": 30,
@@ -314,7 +369,7 @@ A request combining img2img, ControlNet, a LoRA and a hires pass is the same rou
     "cfgScale": 7,
     "count": 1,
     "height": 1024,
-    "model": "default",
+    "model": "example-inpaint",
     "negativePrompt": "blurry, low quality",
     "outputFormat": "png",
     "prompt": "a lighthouse in a storm",
@@ -354,7 +409,7 @@ curl http://localhost:3000/v1/jobs/9f1ddf57-fa12-42d8-9bd1-9e6e497c84e1 \
     "cfgScale": 7,
     "count": 1,
     "height": 1024,
-    "model": "default",
+    "model": "example-inpaint",
     "negativePrompt": "blurry, low quality",
     "outputFormat": "png",
     "prompt": "a lighthouse in a storm",
@@ -383,7 +438,7 @@ A terminal job carries its failure in `error` and its images in `resultUrls`:
 
 ### Cancel a job
 
-Cancels a queued job immediately. A running job is marked instead, and the dispatcher forwards the request to the engine on its next poll, so the response may still report `running`.
+Cancels a queued job immediately. For a running job, the dispatcher forwards the cancellation request to the engine. The response can still report `running` until the engine confirms cancellation.
 
 ```bash
 curl -X DELETE http://localhost:3000/v1/jobs/9f1ddf57-fa12-42d8-9bd1-9e6e497c84e1 \
@@ -447,14 +502,14 @@ curl http://localhost:3000/v1/engines \
     "health": "healthy",
     "id": "primary",
     "maxConcurrent": 1,
-    "models": ["default"],
+    "models": ["example-inpaint"],
     "provider": "stable-diffusion-cpp",
     "running": 1
   }
 ]
 ```
 
-`models` lists the aliases an engine serves; what those aliases offer is on [`/v1/models`](#list-available-models).
+`models` lists the checkpoints an engine serves. Their capabilities are available through [`/v1/models`](#list-available-models).
 
 ### Get platform metrics
 
@@ -473,7 +528,7 @@ curl http://localhost:3000/v1/metrics \
       "health": "healthy",
       "id": "primary",
       "maxConcurrent": 1,
-      "models": ["default"],
+      "models": ["example-inpaint"],
       "provider": "stable-diffusion-cpp",
       "running": 1
     }
